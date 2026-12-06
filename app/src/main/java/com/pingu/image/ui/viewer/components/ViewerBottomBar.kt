@@ -1,0 +1,140 @@
+package com.pingu.image.ui.viewer.components
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
+import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
+
+@Composable
+fun ViewerBottomBar(
+    visible: Boolean,
+    onPickImageClick: () -> Unit,
+    onRotateLeftClick: () -> Unit,
+    onRotateRightClick: () -> Unit,
+    onFlipHorizontalClick: () -> Unit,
+    onFlipVerticalClick: () -> Unit,
+    onResetClick: () -> Unit,
+    onInfoClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(initialOffsetY = { it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { it }) + fadeOut(),
+        modifier = modifier
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            color = Color.Black.copy(alpha = 0.55f),
+            contentColor = Color.White
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(vertical = 10.dp, horizontal = 12.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // Pick new image
+                    FilledTonalIconButton(
+                        onClick = onPickImageClick,
+                        colors = IconButtonDefaults.filledTonalIconButtonColors(
+                            containerColor = MaterialTheme.colorScheme.primaryContainer,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                        )
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AddPhotoAlternate,
+                            contentDescription = "Pick Image"
+                        )
+                    }
+
+                    // Rotate Left
+                    IconButton(onClick = onRotateLeftClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.RotateLeft,
+                            contentDescription = "Rotate Left",
+                            tint = Color.White
+                        )
+                    }
+
+                    // Rotate Right
+                    IconButton(onClick = onRotateRightClick) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.RotateRight,
+                            contentDescription = "Rotate Right",
+                            tint = Color.White
+                        )
+                    }
+
+                    // Flip Horizontal
+                    IconButton(onClick = onFlipHorizontalClick) {
+                        Icon(
+                            imageVector = Icons.Default.Flip,
+                            contentDescription = "Flip Horizontal",
+                            tint = Color.White
+                        )
+                    }
+
+                    // Flip Vertical
+                    IconButton(onClick = onFlipVerticalClick) {
+                        Icon(
+                            imageVector = Icons.Default.SwapVert,
+                            contentDescription = "Flip Vertical",
+                            tint = Color.White
+                        )
+                    }
+
+                    // Reset transformation
+                    IconButton(onClick = onResetClick) {
+                        Icon(
+                            imageVector = Icons.Default.RestartAlt,
+                            contentDescription = "Reset View",
+                            tint = Color.White
+                        )
+                    }
+
+                    // EXIF Info
+                    IconButton(onClick = onInfoClick) {
+                        Icon(
+                            imageVector = Icons.Default.Info,
+                            contentDescription = "Image Info",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
