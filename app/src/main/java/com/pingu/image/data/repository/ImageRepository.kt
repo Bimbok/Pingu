@@ -1,23 +1,17 @@
 package com.pingu.image.data.repository
 
-import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
-import androidx.exifinterface.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
+import androidx.exifinterface.media.ExifInterface
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import java.io.InputStream
-import java.text.DecimalFormat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 
 class ImageRepository(private val context: Context) {
 
@@ -54,11 +48,28 @@ class ImageRepository(private val context: Context) {
                 // Check EXIF orientation and auto-rotate
                 val orientation = getExifOrientation(uri)
                 rotateBitmapIfNeeded(rawBitmap, orientation)
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 e.printStackTrace()
                 null
             }
         }
+
+    /**
+     * Efficiently loads a small thumbnail for gallery preview strip.
+     */
+    suspend fun loadThumbnail(uri: Uri, targetSize: Int = 160): Bitmap? = withContext(Dispatchers.IO) {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val size = android.util.Size(targetSize, targetSize)
+                context.contentResolver.loadThumbnail(uri, size, null)
+            } else {
+                loadBitmap(uri, reqWidth = targetSize, reqHeight = targetSize)
+            }
+        } catch (_: Throwable) {
+            // Fallback to manual downsampled decoding if system thumbnail fails
+            loadBitmap(uri, reqWidth = targetSize, reqHeight = targetSize)
+        }
+    }
 
     /**
      * Extracts EXIF and file metadata for the given Uri.
@@ -84,7 +95,7 @@ class ImageRepository(private val context: Context) {
                     if (mimeIdx >= 0) mimeType = cursor.getString(mimeIdx) ?: "image/*"
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             e.printStackTrace()
         }
 
@@ -115,6 +126,7 @@ class ImageRepository(private val context: Context) {
                 cameraModel = exif.getAttribute(ExifInterface.TAG_MODEL)
                 aperture = exif.getAttribute(ExifInterface.TAG_F_NUMBER)?.let { "f/$it" }
                 exposureTime = exif.getAttribute(ExifInterface.TAG_EXPOSURE_TIME)?.let { "$it s" }
+                @Suppress("DEPRECATION")
                 iso = exif.getAttribute(ExifInterface.TAG_ISO_SPEED_RATINGS)?.let { "ISO $it" }
                 focalLength = exif.getAttribute(ExifInterface.TAG_FOCAL_LENGTH)?.let { "$it mm" }
                 
@@ -142,13 +154,15 @@ class ImageRepository(private val context: Context) {
                     else -> "Normal"
                 }
 
+                @Suppress("DEPRECATION")
                 val latLong = FloatArray(2)
+                @Suppress("DEPRECATION")
                 if (exif.getLatLong(latLong)) {
                     lat = latLong[0].toDouble()
                     lon = latLong[1].toDouble()
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             e.printStackTrace()
         }
 
@@ -161,7 +175,7 @@ class ImageRepository(private val context: Context) {
                 }
                 width = options.outWidth
                 height = options.outHeight
-            } catch (_: Exception) {}
+            } catch (_: Throwable) {}
         }
 
         val megapixels = if (width > 0 && height > 0) {
@@ -190,7 +204,7 @@ class ImageRepository(private val context: Context) {
     }
 
     /**
-     * Loads recent images from device MediaStore for quick gallery strip.
+     * Loads recent images from device MediaStore safely.
      */
     suspend fun getRecentImages(limit: Int = 30): List<ImageData> = withContext(Dispatchers.IO) {
         val list = mutableListOf<ImageData>()
@@ -219,23 +233,25 @@ class ImageRepository(private val context: Context) {
                 null,
                 sortOrder
             )?.use { cursor ->
-                val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-                val sizeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-                val widthColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
-                val heightColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
-                val mimeColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.MIME_TYPE)
-                val dateColumn = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_ADDED)
+                val idColumn = cursor.getColumnIndex(MediaStore.Images.Media._ID)
+                val nameColumn = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val sizeColumn = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
+                val widthColumn = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
+                val heightColumn = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+                val mimeColumn = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+                val dateColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+
+                if (idColumn < 0) return@use
 
                 var count = 0
                 while (cursor.moveToNext() && count < limit) {
                     val id = cursor.getLong(idColumn)
-                    val name = cursor.getString(nameColumn) ?: "Image $id"
-                    val size = cursor.getLong(sizeColumn)
-                    val width = cursor.getInt(widthColumn)
-                    val height = cursor.getInt(heightColumn)
-                    val mime = cursor.getString(mimeColumn)
-                    val date = cursor.getLong(dateColumn)
+                    val name = if (nameColumn >= 0) cursor.getString(nameColumn) ?: "Image $id" else "Image $id"
+                    val size = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
+                    val width = if (widthColumn >= 0) cursor.getInt(widthColumn) else 0
+                    val height = if (heightColumn >= 0) cursor.getInt(heightColumn) else 0
+                    val mime = if (mimeColumn >= 0) cursor.getString(mimeColumn) else null
+                    val date = if (dateColumn >= 0) cursor.getLong(dateColumn) else 0L
 
                     val contentUri = Uri.withAppendedPath(queryUri, id.toString())
                     list.add(
@@ -252,7 +268,7 @@ class ImageRepository(private val context: Context) {
                     count++
                 }
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             e.printStackTrace()
         }
 
@@ -268,7 +284,7 @@ class ImageRepository(private val context: Context) {
                     ExifInterface.ORIENTATION_NORMAL
                 )
             } ?: ExifInterface.ORIENTATION_NORMAL
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             ExifInterface.ORIENTATION_NORMAL
         }
     }
@@ -291,7 +307,7 @@ class ImageRepository(private val context: Context) {
                 bitmap.recycle()
             }
             rotated
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             bitmap
         }
     }

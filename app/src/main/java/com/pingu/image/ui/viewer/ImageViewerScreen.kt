@@ -3,6 +3,7 @@ package com.pingu.image.ui.viewer
 import android.Manifest
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.widget.Toast
@@ -11,11 +12,10 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
@@ -68,26 +69,30 @@ fun ImageViewerScreen(
         }
     }
 
-    // Request storage permission on start
+    // Safely check and request storage permission on start
     LaunchedEffect(Unit) {
         val permission = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             Manifest.permission.READ_MEDIA_IMAGES
         } else {
             Manifest.permission.READ_EXTERNAL_STORAGE
         }
-        permissionLauncher.launch(permission)
+        val isGranted = ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+        if (isGranted) {
+            viewModel.loadRecentImages()
+        } else {
+            permissionLauncher.launch(permission)
+        }
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
-        containerColor = Color.Black
-    ) { innerPadding ->
+        containerColor = Color.Black,
+        contentWindowInsets = WindowInsets(0, 0, 0, 0)
+    ) { _ ->
         Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
+            modifier = Modifier.fillMaxSize()
         ) {
             // Central Interactive Zoomable Canvas
             ZoomableImageContainer(
@@ -99,12 +104,11 @@ fun ImageViewerScreen(
                 onTap = { viewModel.toggleHudVisibility() }
             )
 
-            // Top HUD Bar
+            // Top Floating Pill Bar
             ViewerTopBar(
                 visible = uiState.isHudVisible,
                 title = uiState.metadata?.fileName ?: "",
                 onBackClick = {
-                    // Pick new image if back clicked
                     photoPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
@@ -124,7 +128,7 @@ fun ImageViewerScreen(
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
-            // Bottom Floating Controls & Thumbnail Strip
+            // Bottom Floating Controls & Real Thumbnail Strip
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -184,7 +188,7 @@ private fun shareImage(context: Context, uri: Uri) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Share Image via"))
-    } catch (e: Exception) {
+    } catch (_: Throwable) {
         Toast.makeText(context, "Could not share image", Toast.LENGTH_SHORT).show()
     }
 }
@@ -197,7 +201,7 @@ private fun setAsWallpaper(context: Context, uri: Uri) {
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
         context.startActivity(Intent.createChooser(intent, "Set Image As"))
-    } catch (e: Exception) {
+    } catch (_: Throwable) {
         Toast.makeText(context, "Could not set wallpaper", Toast.LENGTH_SHORT).show()
     }
 }

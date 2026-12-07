@@ -5,9 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -56,19 +55,22 @@ fun ViewerTopBar(
         enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
         exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut(),
         modifier = modifier
+            .statusBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 8.dp)
     ) {
         var menuExpanded by remember { mutableStateOf(false) }
 
         Surface(
             modifier = Modifier.fillMaxWidth(),
-            color = Color.Black.copy(alpha = 0.55f),
-            contentColor = Color.White
+            shape = CircleShape,
+            color = Color.Black.copy(alpha = 0.70f),
+            contentColor = Color.White,
+            shadowElevation = 6.dp
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .statusBarsPadding()
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                    .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBackClick) {
@@ -80,14 +82,14 @@ fun ViewerTopBar(
                 }
 
                 Text(
-                    text = title.ifEmpty { "Pingu Image Viewer" },
+                    text = title.ifEmpty { "Pingu Viewer" },
                     style = MaterialTheme.typography.titleMedium,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 8.dp)
+                        .padding(horizontal = 4.dp)
                 )
 
                 IconButton(onClick = onThemeClick) {
@@ -136,7 +138,7 @@ private fun BoxMenu(
     isSlideshowActive: Boolean,
     onSetAsWallpaper: () -> Unit
 ) {
-    androidx.compose.foundation.layout.Box {
+    Box {
         IconButton(onClick = onMenuClick) {
             Icon(
                 imageVector = Icons.Default.MoreVert,
@@ -163,7 +165,7 @@ private fun BoxMenu(
             )
 
             DropdownMenuItem(
-                text = { Text("Use as Wallpaper / Photo") },
+                text = { Text("Use as Wallpaper") },
                 leadingIcon = {
                     Icon(Icons.Default.Wallpaper, contentDescription = null)
                 },

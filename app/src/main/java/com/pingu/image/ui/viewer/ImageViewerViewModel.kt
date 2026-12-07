@@ -49,25 +49,30 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun selectImage(uri: Uri) {
         viewModelScope.launch {
-            _uiState.update {
-                it.copy(
-                    selectedUri = uri,
-                    isLoading = true,
-                    rotationDegrees = 0f,
-                    flipHorizontal = false,
-                    flipVertical = false
-                )
-            }
+            try {
+                _uiState.update {
+                    it.copy(
+                        selectedUri = uri,
+                        isLoading = true,
+                        rotationDegrees = 0f,
+                        flipHorizontal = false,
+                        flipVertical = false
+                    )
+                }
 
-            val bitmap = repository.loadBitmap(uri)
-            val metadata = repository.extractMetadata(uri)
+                val bitmap = repository.loadBitmap(uri)
+                val metadata = repository.extractMetadata(uri)
 
-            _uiState.update {
-                it.copy(
-                    bitmap = bitmap,
-                    metadata = metadata,
-                    isLoading = false
-                )
+                _uiState.update {
+                    it.copy(
+                        bitmap = bitmap,
+                        metadata = metadata,
+                        isLoading = false
+                    )
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                _uiState.update { it.copy(isLoading = false) }
             }
         }
     }
@@ -155,11 +160,15 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun loadRecentImages() {
         viewModelScope.launch {
-            val recents = repository.getRecentImages()
-            _uiState.update { it.copy(recentImages = recents) }
-            // Auto select first image if none selected
-            if (_uiState.value.selectedUri == null && recents.isNotEmpty()) {
-                selectImage(recents.first().uri)
+            try {
+                val recents = repository.getRecentImages()
+                _uiState.update { it.copy(recentImages = recents) }
+                // Auto select first image if none selected
+                if (_uiState.value.selectedUri == null && recents.isNotEmpty()) {
+                    selectImage(recents.first().uri)
+                }
+            } catch (e: Throwable) {
+                e.printStackTrace()
             }
         }
     }
