@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
+import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
 import com.pingu.image.ui.viewer.components.ThemeMode
 import kotlinx.coroutines.Job
@@ -28,15 +29,21 @@ data class ImageViewerUiState(
     val isHudVisible: Boolean = true,
     val isDetailsSheetVisible: Boolean = false,
     val isThemeDialogVisible: Boolean = false,
+    val isToolsSheetVisible: Boolean = false,
+    val isCompressDialogVisible: Boolean = false,
+    val isShapeCropActive: Boolean = false,
+    val isLassoCropActive: Boolean = false,
     val recentImages: List<ImageData> = emptyList(),
     val isSlideshowActive: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val isDynamicColorEnabled: Boolean = true
+    val isDynamicColorEnabled: Boolean = true,
+    val toastMessage: String? = null
 )
 
 class ImageViewerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = ImageRepository(application)
+    private val processingRepository = ImageProcessingRepository(application)
 
     private val _uiState = MutableStateFlow(ImageViewerUiState())
     val uiState: StateFlow<ImageViewerUiState> = _uiState.asStateFlow()
@@ -56,7 +63,9 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                         isLoading = true,
                         rotationDegrees = 0f,
                         flipHorizontal = false,
-                        flipVertical = false
+                        flipVertical = false,
+                        isShapeCropActive = false,
+                        isLassoCropActive = false
                     )
                 }
 
@@ -113,6 +122,53 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setThemeDialogVisible(visible: Boolean) {
         _uiState.update { it.copy(isThemeDialogVisible = visible) }
+    }
+
+    fun setToolsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(isToolsSheetVisible = visible) }
+    }
+
+    fun setCompressDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(isCompressDialogVisible = visible) }
+    }
+
+    fun setShapeCropActive(active: Boolean) {
+        _uiState.update { it.copy(isShapeCropActive = active) }
+    }
+
+    fun setLassoCropActive(active: Boolean) {
+        _uiState.update { it.copy(isLassoCropActive = active) }
+    }
+
+    fun applyNewBitmap(newBitmap: Bitmap, message: String = "Image updated") {
+        _uiState.update {
+            it.copy(
+                bitmap = newBitmap,
+                rotationDegrees = 0f,
+                flipHorizontal = false,
+                flipVertical = false,
+                isShapeCropActive = false,
+                isLassoCropActive = false,
+                toastMessage = message
+            )
+        }
+    }
+
+    fun saveBitmapToGallery(bitmap: Bitmap) {
+        viewModelScope.launch {
+            val fileName = "Pingu_${System.currentTimeMillis()}"
+            val uri = processingRepository.saveBitmapToGallery(bitmap, fileName)
+            if (uri != null) {
+                _uiState.update { it.copy(toastMessage = "Saved image to Pictures/Pingu") }
+                loadRecentImages()
+            } else {
+                _uiState.update { it.copy(toastMessage = "Could not save image") }
+            }
+        }
+    }
+
+    fun clearToastMessage() {
+        _uiState.update { it.copy(toastMessage = null) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

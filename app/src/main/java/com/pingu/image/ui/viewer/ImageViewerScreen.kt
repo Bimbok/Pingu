@@ -28,9 +28,13 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pingu.image.ui.viewer.components.ImageCompressDialog
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
+import com.pingu.image.ui.viewer.components.LassoCropOverlay
+import com.pingu.image.ui.viewer.components.ShapeCropOverlay
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
 import com.pingu.image.ui.viewer.components.ThumbnailStrip
+import com.pingu.image.ui.viewer.components.ToolsMenuSheet
 import com.pingu.image.ui.viewer.components.ViewerBottomBar
 import com.pingu.image.ui.viewer.components.ViewerTopBar
 import com.pingu.image.ui.viewer.components.ZoomableImageContainer
@@ -43,6 +47,14 @@ fun ImageViewerScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
+
+    // Handle Toast notifications
+    LaunchedEffect(uiState.toastMessage) {
+        uiState.toastMessage?.let {
+            Toast.makeText(context, it, Toast.LENGTH_SHORT).show()
+            viewModel.clearToastMessage()
+        }
+    }
 
     // Load initial URI if provided (e.g. opened from intent)
     LaunchedEffect(initialUri) {
@@ -85,6 +97,7 @@ fun ImageViewerScreen(
     }
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -94,19 +107,37 @@ fun ImageViewerScreen(
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Central Interactive Zoomable Canvas
-            ZoomableImageContainer(
-                bitmap = uiState.bitmap,
-                isLoading = uiState.isLoading,
-                rotationDegrees = uiState.rotationDegrees,
-                flipHorizontal = uiState.flipHorizontal,
-                flipVertical = uiState.flipVertical,
-                onTap = { viewModel.toggleHudVisibility() }
-            )
+            // Central Interactive Zoomable Canvas or Active Crop Screen
+            if (uiState.isShapeCropActive && uiState.bitmap != null) {
+                ShapeCropOverlay(
+                    bitmap = uiState.bitmap!!,
+                    onCropApplied = { croppedBmp ->
+                        viewModel.applyNewBitmap(croppedBmp, "Shape Crop Applied")
+                    },
+                    onCancel = { viewModel.setShapeCropActive(false) }
+                )
+            } else if (uiState.isLassoCropActive && uiState.bitmap != null) {
+                LassoCropOverlay(
+                    bitmap = uiState.bitmap!!,
+                    onCropApplied = { croppedBmp ->
+                        viewModel.applyNewBitmap(croppedBmp, "Lasso Crop Applied")
+                    },
+                    onCancel = { viewModel.setLassoCropActive(false) }
+                )
+            } else {
+                ZoomableImageContainer(
+                    bitmap = uiState.bitmap,
+                    isLoading = uiState.isLoading,
+                    rotationDegrees = uiState.rotationDegrees,
+                    flipHorizontal = uiState.flipHorizontal,
+                    flipVertical = uiState.flipVertical,
+                    onTap = { viewModel.toggleHudVisibility() }
+                )
+            }
 
             // Top Floating Pill Bar
             ViewerTopBar(
-                visible = uiState.isHudVisible,
+                visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
                 title = uiState.metadata?.fileName ?: "",
                 onBackClick = {
                     photoPickerLauncher.launch(
@@ -135,14 +166,15 @@ fun ImageViewerScreen(
                     .fillMaxWidth()
             ) {
                 ThumbnailStrip(
-                    visible = uiState.isHudVisible,
+                    visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
                     onImageSelect = { viewModel.selectImage(it) }
                 )
 
                 ViewerBottomBar(
-                    visible = uiState.isHudVisible,
+                    visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
+                    onToolsClick = { viewModel.setToolsSheetVisible(true) },
                     onPickImageClick = {
                         photoPickerLauncher.launch(
                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
@@ -154,6 +186,43 @@ fun ImageViewerScreen(
                     onFlipVerticalClick = { viewModel.flipVertical() },
                     onResetClick = { viewModel.resetTransformations() },
                     onInfoClick = { viewModel.setDetailsSheetVisible(true) }
+                )
+            }
+
+            // Snapseed-style TOOLS Grid Sheet
+            if (uiState.isToolsSheetVisible) {
+                ToolsMenuSheet(
+                    sheetState = toolsSheetState,
+                    onCompressClick = { viewModel.setCompressDialogVisible(true) },
+                    onShapeCropClick = { viewModel.setShapeCropActive(true) },
+                    onLassoCropClick = { viewModel.setLassoCropActive(true) },
+                    onRotateClick = { viewModel.rotateRight() },
+                    onInfoClick = { viewModel.setDetailsSheetVisible(true) },
+                    onShareClick = {
+                        uiState.selectedUri?.let { shareImage(context, it) }
+                    },
+                    onSaveClick = {
+                        uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
+                    },
+                    onWallpaperClick = {
+                        uiState.selectedUri?.let { setAsWallpaper(context, it) }
+                    },
+                    onDismissRequest = { viewModel.setToolsSheetVisible(false) }
+                )
+            }
+
+            // Image Compression Dialog
+            if (uiState.isCompressDialogVisible && uiState.bitmap != null) {
+                ImageCompressDialog(
+                    bitmap = uiState.bitmap,
+                    originalSizeBytes = uiState.metadata?.fileSizeBytes ?: 0L,
+                    onApplyCompressed = { newBmp, _ ->
+                        viewModel.applyNewBitmap(newBmp, "Compressed Image Applied")
+                    },
+                    onSaveToGallery = { newBmp, _ ->
+                        viewModel.saveBitmapToGallery(newBmp)
+                    },
+                    onDismissRequest = { viewModel.setCompressDialogVisible(false) }
                 )
             }
 

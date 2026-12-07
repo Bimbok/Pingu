@@ -17,15 +17,19 @@ import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SwapVert
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +39,7 @@ import androidx.compose.ui.unit.dp
 @Composable
 fun ViewerBottomBar(
     visible: Boolean,
+    onToolsClick: () -> Unit,
     onPickImageClick: () -> Unit,
     onRotateLeftClick: () -> Unit,
     onRotateRightClick: () -> Unit,
@@ -70,12 +75,29 @@ fun ViewerBottomBar(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Prominent Snapseed-style TOOLS Button
+                    Button(
+                        onClick = onToolsClick,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        shape = RoundedCornerShape(18.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.GridView,
+                            contentDescription = "Tools",
+                            modifier = Modifier.padding(end = 4.dp)
+                        )
+                        Text(text = "TOOLS", style = MaterialTheme.typography.labelLarge)
+                    }
+
                     // Pick new image
                     FilledTonalIconButton(
                         onClick = onPickImageClick,
                         colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.primaryContainer,
-                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            contentColor = MaterialTheme.colorScheme.onSurface
                         )
                     ) {
                         Icon(
@@ -107,15 +129,6 @@ fun ViewerBottomBar(
                         Icon(
                             imageVector = Icons.Default.Flip,
                             contentDescription = "Flip Horizontal",
-                            tint = Color.White
-                        )
-                    }
-
-                    // Flip Vertical
-                    IconButton(onClick = onFlipVerticalClick) {
-                        Icon(
-                            imageVector = Icons.Default.SwapVert,
-                            contentDescription = "Flip Vertical",
                             tint = Color.White
                         )
                     }
