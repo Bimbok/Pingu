@@ -156,6 +156,11 @@ fun ImageViewerScreen(
                     uiState.selectedUri?.let { setAsWallpaper(context, it) }
                         ?: Toast.makeText(context, "No image selected", Toast.LENGTH_SHORT).show()
                 },
+                onPickImageClick = {
+                    photoPickerLauncher.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
@@ -175,17 +180,12 @@ fun ImageViewerScreen(
                 ViewerBottomBar(
                     visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
                     onToolsClick = { viewModel.setToolsSheetVisible(true) },
-                    onPickImageClick = {
-                        photoPickerLauncher.launch(
-                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                        )
-                    },
                     onRotateLeftClick = { viewModel.rotateLeft() },
                     onRotateRightClick = { viewModel.rotateRight() },
                     onFlipHorizontalClick = { viewModel.flipHorizontal() },
                     onFlipVerticalClick = { viewModel.flipVertical() },
                     onResetClick = { viewModel.resetTransformations() },
-                    onInfoClick = { viewModel.setDetailsSheetVisible(true) }
+                    onShapeCropClick = { viewModel.setShapeCropActive(true) }
                 )
             }
 

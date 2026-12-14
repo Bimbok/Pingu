@@ -15,18 +15,15 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -40,13 +37,12 @@ import androidx.compose.ui.unit.dp
 fun ViewerBottomBar(
     visible: Boolean,
     onToolsClick: () -> Unit,
-    onPickImageClick: () -> Unit,
     onRotateLeftClick: () -> Unit,
     onRotateRightClick: () -> Unit,
     onFlipHorizontalClick: () -> Unit,
     onFlipVerticalClick: () -> Unit,
     onResetClick: () -> Unit,
-    onInfoClick: () -> Unit,
+    onShapeCropClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -92,20 +88,6 @@ fun ViewerBottomBar(
                         Text(text = "TOOLS", style = MaterialTheme.typography.labelLarge)
                     }
 
-                    // Pick new image
-                    FilledTonalIconButton(
-                        onClick = onPickImageClick,
-                        colors = IconButtonDefaults.filledTonalIconButtonColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
-                            contentColor = MaterialTheme.colorScheme.onSurface
-                        )
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.AddPhotoAlternate,
-                            contentDescription = "Pick Image"
-                        )
-                    }
-
                     // Rotate Left
                     IconButton(onClick = onRotateLeftClick) {
                         Icon(
@@ -142,11 +124,11 @@ fun ViewerBottomBar(
                         )
                     }
 
-                    // EXIF Info
-                    IconButton(onClick = onInfoClick) {
+                    // Shape Crop
+                    IconButton(onClick = onShapeCropClick) {
                         Icon(
-                            imageVector = Icons.Default.Info,
-                            contentDescription = "Image Info",
+                            imageVector = Icons.Default.Crop,
+                            contentDescription = "Shape Crop",
                             tint = Color.White
                         )
                     }

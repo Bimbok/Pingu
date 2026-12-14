@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
@@ -48,6 +49,7 @@ fun ViewerTopBar(
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
     onSetAsWallpaper: () -> Unit,
+    onPickImageClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -122,7 +124,8 @@ fun ViewerTopBar(
                     onMenuClick = { menuExpanded = true },
                     onSlideshowToggle = onSlideshowToggle,
                     isSlideshowActive = isSlideshowActive,
-                    onSetAsWallpaper = onSetAsWallpaper
+                    onSetAsWallpaper = onSetAsWallpaper,
+                    onPickImageClick = onPickImageClick
                 )
             }
         }
@@ -136,7 +139,8 @@ private fun BoxMenu(
     onMenuClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
-    onSetAsWallpaper: () -> Unit
+    onSetAsWallpaper: () -> Unit,
+    onPickImageClick: () -> Unit
 ) {
     Box {
         IconButton(onClick = onMenuClick) {
@@ -151,6 +155,17 @@ private fun BoxMenu(
             expanded = expanded,
             onDismissRequest = onDismiss
         ) {
+            DropdownMenuItem(
+                text = { Text("Pick Image") },
+                leadingIcon = {
+                    Icon(Icons.Default.AddPhotoAlternate, contentDescription = null)
+                },
+                onClick = {
+                    onDismiss()
+                    onPickImageClick()
+                }
+            )
+
             DropdownMenuItem(
                 text = {
                     Text(if (isSlideshowActive) "Stop Slideshow" else "Start Slideshow")
