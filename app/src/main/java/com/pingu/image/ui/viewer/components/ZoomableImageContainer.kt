@@ -7,8 +7,10 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
@@ -29,11 +31,13 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.launch
+import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
@@ -51,7 +55,8 @@ fun ZoomableImageContainer(
     modifier: Modifier = Modifier,
     compareBitmap: Bitmap? = null,
     forceShowOriginal: Boolean = false,
-    onComparingChange: (Boolean) -> Unit = {}
+    onComparingChange: (Boolean) -> Unit = {},
+    onZoomChange: (Boolean) -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -84,6 +89,11 @@ fun ZoomableImageContainer(
             val scaleAnim = remember { Animatable(1f) }
             val offsetXAnim = remember { Animatable(0f) }
             val offsetYAnim = remember { Animatable(0f) }
+
+            val isZoomed = scaleAnim.value > 1.02f
+            LaunchedEffect(isZoomed) {
+                onZoomChange(isZoomed)
+            }
 
             // Reset zoom when primary bitmap changes
             LaunchedEffect(bitmap) {
@@ -167,25 +177,66 @@ fun ZoomableImageContainer(
                         )
                     }
                     .pointerInput(bitmap, rotationDegrees) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scope.launch {
-                                val newScale = (scaleAnim.value * zoom).coerceIn(0.8f, 10f)
-                                scaleAnim.snapTo(newScale)
+                        awaitEachGesture {
+                            var zoom = 1f
+                            var pan = Offset.Zero
+                            var pastTouchSlop = false
+                            val touchSlop = viewConfiguration.touchSlop
 
-                                if (newScale > 1f) {
-                                    val newOffsetX = offsetXAnim.value + pan.x
-                                    val newOffsetY = offsetYAnim.value + pan.y
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val canceled = event.changes.any { it.isConsumed }
+                                if (!canceled) {
+                                    val pressedCount = event.changes.count { it.pressed }
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
 
-                                    val maxPanX = (containerSize.width * (newScale - 1f)) / 2f
-                                    val maxPanY = (containerSize.height * (newScale - 1f)) / 2f
+                                    // Leave single-finger drags at 1x zoom unconsumed so HorizontalPager can swipe
+                                    if (pressedCount >= 2 || scaleAnim.value > 1.02f) {
+                                        if (!pastTouchSlop) {
+                                            zoom *= zoomChange
+                                            pan += panChange
 
-                                    offsetXAnim.snapTo(newOffsetX.coerceIn(-maxPanX, maxPanX))
-                                    offsetYAnim.snapTo(newOffsetY.coerceIn(-maxPanY, maxPanY))
-                                } else {
-                                    offsetXAnim.snapTo(0f)
-                                    offsetYAnim.snapTo(0f)
+                                            val centroidSize = event.calculateCentroidSize(useCurrent = false)
+                                            val zoomMotion = abs(1f - zoom) * centroidSize
+                                            val panMotion = pan.getDistance()
+
+                                            if (pressedCount >= 2 || zoomMotion > touchSlop || panMotion > touchSlop) {
+                                                pastTouchSlop = true
+                                            }
+                                        }
+
+                                        if (pastTouchSlop) {
+                                            if (zoomChange != 1f || panChange != Offset.Zero) {
+                                                scope.launch {
+                                                    val newScale = (scaleAnim.value * zoomChange).coerceIn(1f, 10f)
+                                                    scaleAnim.snapTo(newScale)
+
+                                                    if (newScale > 1.01f) {
+                                                        val newOffsetX = offsetXAnim.value + panChange.x
+                                                        val newOffsetY = offsetYAnim.value + panChange.y
+
+                                                        val maxPanX = (containerSize.width * (newScale - 1f)) / 2f
+                                                        val maxPanY = (containerSize.height * (newScale - 1f)) / 2f
+
+                                                        offsetXAnim.snapTo(newOffsetX.coerceIn(-maxPanX, maxPanX))
+                                                        offsetYAnim.snapTo(newOffsetY.coerceIn(-maxPanY, maxPanY))
+                                                    } else {
+                                                        offsetXAnim.snapTo(0f)
+                                                        offsetYAnim.snapTo(0f)
+                                                    }
+                                                }
+                                            }
+                                            event.changes.forEach {
+                                                if (it.positionChanged()) {
+                                                    it.consume()
+                                                }
+                                            }
+                                        }
+                                    }
                                 }
-                            }
+                            } while (!canceled && event.changes.any { it.pressed })
                         }
                     }
             ) {
@@ -199,16 +250,12 @@ fun ZoomableImageContainer(
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (containerSize.width == 0 || containerSize.height == 0) return@Canvas
 
-                    val imgWidth = activeImageBitmap.width.toFloat()
-                    val imgHeight = activeImageBitmap.height.toFloat()
-
-                    val scaleFit = minOf(
-                        size.width / imgWidth,
-                        size.height / imgHeight
+                    val bounds = calculateImageFitBounds(
+                        containerWidth = size.width,
+                        containerHeight = size.height,
+                        imageWidth = activeImageBitmap.width.toFloat(),
+                        imageHeight = activeImageBitmap.height.toFloat()
                     )
-
-                    val drawWidth = imgWidth * scaleFit
-                    val drawHeight = imgHeight * scaleFit
 
                     val center = Offset(size.width / 2f, size.height / 2f)
 
@@ -225,12 +272,12 @@ fun ZoomableImageContainer(
                         drawImage(
                             image = activeImageBitmap,
                             dstOffset = IntOffset(
-                                x = ((size.width - drawWidth) / 2f).toInt(),
-                                y = ((size.height - drawHeight) / 2f).toInt()
+                                x = bounds.offsetX.toInt(),
+                                y = bounds.offsetY.toInt()
                             ),
                             dstSize = IntSize(
-                                width = drawWidth.toInt(),
-                                height = drawHeight.toInt()
+                                width = bounds.drawWidth.toInt(),
+                                height = bounds.drawHeight.toInt()
                             )
                         )
                     }

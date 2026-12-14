@@ -4,23 +4,18 @@ import android.graphics.Bitmap
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -31,24 +26,20 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.repository.ImageProcessingRepository
-import java.text.DecimalFormat
 
 @Composable
 fun ImageCompressDialog(
     bitmap: Bitmap?,
+    repository: ImageProcessingRepository,
     originalSizeBytes: Long,
     onApplyCompressed: (Bitmap, ByteArray) -> Unit,
     onSaveToGallery: (Bitmap, ByteArray) -> Unit,
     onDismissRequest: () -> Unit
 ) {
     if (bitmap == null) return
-
-    val context = LocalContext.current
-    val repository = remember(context) { ImageProcessingRepository(context) }
 
     var selectedPreset by remember { mutableStateOf("medium") } // "high", "medium", "low", "custom"
     var qualityPercent by remember { mutableIntStateOf(60) }
@@ -93,64 +84,51 @@ fun ImageCompressDialog(
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                // Size Reduction Summary Card
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+                InfoCard(spacing = 6.dp) {
+                    Text(
+                        text = "Estimated File Size",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.primary
                     )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
+
+                    val compSize = compressedBytes?.size?.toLong() ?: 0L
+                    val savingsPercent = if (originalSizeBytes > 0 && compSize > 0) {
+                        ((originalSizeBytes - compSize).toDouble() / originalSizeBytes.toDouble() * 100).toInt()
+                    } else 0
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "Estimated File Size",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "Original: ${formatByteSize(originalSizeBytes)}",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
 
-                        val compSize = compressedBytes?.size?.toLong() ?: 0L
-                        val savingsPercent = if (originalSizeBytes > 0 && compSize > 0) {
-                            ((originalSizeBytes - compSize).toDouble() / originalSizeBytes.toDouble() * 100).toInt()
-                        } else 0
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Original: ${formatBytes(originalSizeBytes)}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                        if (isProcessing) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.padding(end = 8.dp),
+                                strokeWidth = 2.dp
                             )
-
-                            if (isProcessing) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.padding(end = 8.dp),
-                                    strokeWidth = 2.dp
-                                )
-                            } else {
-                                Text(
-                                    text = formatBytes(compSize),
-                                    style = MaterialTheme.typography.titleMedium,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-
-                        if (savingsPercent > 0) {
+                        } else {
                             Text(
-                                text = "Saved ~$savingsPercent% file size",
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.tertiary
+                                text = formatByteSize(compSize),
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary
                             )
                         }
+                    }
+
+                    if (savingsPercent > 0) {
+                        Text(
+                            text = "Saved ~$savingsPercent% file size",
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
                     }
                 }
 
@@ -243,12 +221,4 @@ fun ImageCompressDialog(
             }
         }
     )
-}
-
-private fun formatBytes(bytes: Long): String {
-    if (bytes <= 0) return "0 KB"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val dec = DecimalFormat("#.##")
-    return if (mb >= 1.0) "${dec.format(mb)} MB" else "${dec.format(kb)} KB"
 }

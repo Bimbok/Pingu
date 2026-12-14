@@ -10,6 +10,7 @@ import com.pingu.image.data.model.ImageMetadata
 import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
 import com.pingu.image.ui.viewer.components.ThemeMode
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -48,12 +49,13 @@ data class ImageViewerUiState(
 class ImageViewerViewModel(application: Application) : AndroidViewModel(application) {
 
     private val repository = ImageRepository(application)
-    private val processingRepository = ImageProcessingRepository(application)
+    val processingRepository = ImageProcessingRepository(application)
 
     private val _uiState = MutableStateFlow(ImageViewerUiState())
     val uiState: StateFlow<ImageViewerUiState> = _uiState.asStateFlow()
 
     private var slideshowJob: Job? = null
+    private var selectImageJob: Job? = null
     private val undoStack = ArrayDeque<Bitmap>()
     private val redoStack = ArrayDeque<Bitmap>()
 
@@ -62,13 +64,22 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun selectImage(uri: Uri) {
-        viewModelScope.launch {
+        val currentState = _uiState.value
+        if (uri == currentState.selectedUri && (currentState.bitmap != null || currentState.isLoading)) {
+            return
+        }
+
+        selectImageJob?.cancel()
+        selectImageJob = viewModelScope.launch {
             try {
                 undoStack.clear()
                 redoStack.clear()
                 _uiState.update {
                     it.copy(
                         selectedUri = uri,
+                        originalBitmap = null,
+                        bitmap = null,
+                        metadata = null,
                         isLoading = true,
                         rotationDegrees = 0f,
                         flipHorizontal = false,
@@ -86,16 +97,91 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 val metadata = repository.extractMetadata(uri)
 
                 _uiState.update {
-                    it.copy(
+                    if (it.selectedUri != uri) it
+                    else it.copy(
                         originalBitmap = bitmap,
                         bitmap = bitmap,
                         metadata = metadata,
                         isLoading = false
                     )
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
-                _uiState.update { it.copy(isLoading = false) }
+                _uiState.update {
+                    if (it.selectedUri == uri) it.copy(isLoading = false) else it
+                }
+            }
+        }
+    }
+
+    suspend fun loadPreviewBitmap(uri: Uri): Bitmap? =
+        repository.loadBitmap(uri, reqWidth = 1280, reqHeight = 1280)
+
+    fun onImageDeleted(deletedUri: Uri) {
+        val currentList = _uiState.value.recentImages
+        val deletedIndex = currentList.indexOfFirst { it.uri == deletedUri }
+        val updatedList = currentList.filterNot { it.uri == deletedUri }
+        val wasSelected = _uiState.value.selectedUri == deletedUri
+
+        if (updatedList.isEmpty()) {
+            stopSlideshow()
+        }
+
+        if (!wasSelected) {
+            _uiState.update {
+                it.copy(
+                    recentImages = updatedList,
+                    toastMessage = "Image deleted"
+                )
+            }
+            return
+        }
+
+        selectImageJob?.cancel()
+        undoStack.clear()
+        redoStack.clear()
+
+        val nextImage = if (updatedList.isNotEmpty()) {
+            val targetIndex = if (deletedIndex >= 0) {
+                deletedIndex.coerceAtMost(updatedList.lastIndex)
+            } else {
+                0
+            }
+            updatedList[targetIndex]
+        } else {
+            null
+        }
+
+        if (nextImage != null) {
+            _uiState.update {
+                it.copy(
+                    recentImages = updatedList,
+                    toastMessage = "Image deleted"
+                )
+            }
+            selectImage(nextImage.uri)
+        } else {
+            _uiState.update {
+                it.copy(
+                    recentImages = updatedList,
+                    selectedUri = null,
+                    originalBitmap = null,
+                    bitmap = null,
+                    metadata = null,
+                    isLoading = false,
+                    rotationDegrees = 0f,
+                    flipHorizontal = false,
+                    flipVertical = false,
+                    isShapeCropActive = false,
+                    isLassoCropActive = false,
+                    isMarkupActive = false,
+                    isCompareModeActive = false,
+                    canUndo = false,
+                    canRedo = false,
+                    toastMessage = "Image deleted"
+                )
             }
         }
     }
@@ -273,17 +359,17 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isSlideshowActive = true, isHudVisible = false) }
 
         slideshowJob = viewModelScope.launch {
-            val list = _uiState.value.recentImages
-            if (list.isEmpty()) return@launch
-
-            var currentIndex = list.indexOfFirst { it.uri == _uiState.value.selectedUri }
-            if (currentIndex == -1) currentIndex = 0
-
             while (_uiState.value.isSlideshowActive) {
                 delay(3000)
-                currentIndex = (currentIndex + 1) % list.size
-                val nextImage = list[currentIndex]
-                selectImage(nextImage.uri)
+                val list = _uiState.value.recentImages
+                if (list.isEmpty()) {
+                    stopSlideshow()
+                    break
+                }
+                val currentIndex = list.indexOfFirst { it.uri == _uiState.value.selectedUri }
+                    .let { if (it == -1) 0 else it }
+                val nextIndex = (currentIndex + 1) % list.size
+                selectImage(list[nextIndex].uri)
             }
         }
     }

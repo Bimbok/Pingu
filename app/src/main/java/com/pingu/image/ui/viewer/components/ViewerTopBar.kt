@@ -14,6 +14,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Slideshow
@@ -21,9 +22,7 @@ import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -46,6 +45,8 @@ fun ViewerTopBar(
     isSlideshowActive: Boolean,
     onSetAsWallpaper: () -> Unit,
     onPickImageClick: () -> Unit,
+    canDelete: Boolean,
+    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -58,12 +59,10 @@ fun ViewerTopBar(
     ) {
         var menuExpanded by remember { mutableStateOf(false) }
 
-        Surface(
+        ViewerOverlaySurface(
             modifier = Modifier.fillMaxWidth(),
             shape = CircleShape,
-            color = Color.Black.copy(alpha = 0.70f),
-            contentColor = Color.White,
-            shadowElevation = 6.dp
+            alpha = 0.70f
         ) {
             Row(
                 modifier = Modifier
@@ -71,13 +70,11 @@ fun ViewerTopBar(
                     .padding(horizontal = 6.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                IconButton(onClick = onBackClick) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "Back",
-                        tint = Color.White
-                    )
-                }
+                ViewerIconButton(
+                    icon = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "Back",
+                    onClick = onBackClick
+                )
 
                 Text(
                     text = title.ifEmpty { "Pingu Viewer" },
@@ -90,13 +87,11 @@ fun ViewerTopBar(
                         .padding(horizontal = 4.dp)
                 )
 
-                IconButton(onClick = onThemeClick) {
-                    Icon(
-                        imageVector = Icons.Default.Palette,
-                        contentDescription = "Theme Settings",
-                        tint = Color.White
-                    )
-                }
+                ViewerIconButton(
+                    icon = Icons.Default.Palette,
+                    contentDescription = "Theme Settings",
+                    onClick = onThemeClick
+                )
 
                 BoxMenu(
                     expanded = menuExpanded,
@@ -105,7 +100,9 @@ fun ViewerTopBar(
                     onSlideshowToggle = onSlideshowToggle,
                     isSlideshowActive = isSlideshowActive,
                     onSetAsWallpaper = onSetAsWallpaper,
-                    onPickImageClick = onPickImageClick
+                    onPickImageClick = onPickImageClick,
+                    canDelete = canDelete,
+                    onDeleteClick = onDeleteClick
                 )
             }
         }
@@ -120,16 +117,16 @@ private fun BoxMenu(
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
     onSetAsWallpaper: () -> Unit,
-    onPickImageClick: () -> Unit
+    onPickImageClick: () -> Unit,
+    canDelete: Boolean,
+    onDeleteClick: () -> Unit
 ) {
     Box {
-        IconButton(onClick = onMenuClick) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = "More Options",
-                tint = Color.White
-            )
-        }
+        ViewerIconButton(
+            icon = Icons.Default.MoreVert,
+            contentDescription = "More Options",
+            onClick = onMenuClick
+        )
 
         DropdownMenu(
             expanded = expanded,
@@ -167,6 +164,18 @@ private fun BoxMenu(
                 onClick = {
                     onDismiss()
                     onSetAsWallpaper()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Delete") },
+                leadingIcon = {
+                    Icon(Icons.Default.DeleteOutline, contentDescription = null)
+                },
+                enabled = canDelete,
+                onClick = {
+                    onDismiss()
+                    onDeleteClick()
                 }
             )
         }

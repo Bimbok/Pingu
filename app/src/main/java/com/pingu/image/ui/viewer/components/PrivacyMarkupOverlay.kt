@@ -31,11 +31,8 @@ import androidx.compose.material.icons.filled.Brush
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.GridOn
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -59,7 +56,6 @@ import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.repository.ImageProcessingRepository
@@ -71,12 +67,11 @@ import kotlin.math.hypot
 @Composable
 fun PrivacyMarkupOverlay(
     bitmap: Bitmap,
+    repository: ImageProcessingRepository,
     onMarkupApplied: (Bitmap) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val repository = remember(context) { ImageProcessingRepository(context) }
     val scope = rememberCoroutineScope()
 
     var selectedTool by remember { mutableStateOf(MarkupTool.BLUR) }
@@ -136,24 +131,22 @@ fun PrivacyMarkupOverlay(
                         val h = canvasSize.height.toFloat()
                         if (w <= 0f || h <= 0f) return@awaitEachGesture
 
-                        val imgW = bitmap.width.toFloat()
-                        val imgH = bitmap.height.toFloat()
-                        val scale = minOf(w / imgW, h / imgH)
-                        val drawW = imgW * scale
-                        val drawH = imgH * scale
-                        val offsetX = (w - drawW) / 2f
-                        val offsetY = (h - drawH) / 2f
+                        val bounds = calculateImageFitBounds(
+                            containerWidth = w,
+                            containerHeight = h,
+                            imageWidth = bitmap.width.toFloat(),
+                            imageHeight = bitmap.height.toFloat()
+                        )
 
                         fun toNorm(pos: Offset): Offset {
                             return Offset(
-                                x = ((pos.x - offsetX) / drawW).coerceIn(0f, 1f),
-                                y = ((pos.y - offsetY) / drawH).coerceIn(0f, 1f)
+                                x = ((pos.x - bounds.offsetX) / bounds.drawWidth).coerceIn(0f, 1f),
+                                y = ((pos.y - bounds.offsetY) / bounds.drawHeight).coerceIn(0f, 1f)
                             )
                         }
 
-                        // Ignore drags that begin outside the bottom/top control area or outside image
-                        if (down.position.x < offsetX || down.position.x > offsetX + drawW ||
-                            down.position.y < offsetY || down.position.y > offsetY + drawH
+                        if (down.position.x < bounds.offsetX || down.position.x > bounds.offsetX + bounds.drawWidth ||
+                            down.position.y < bounds.offsetY || down.position.y > bounds.offsetY + bounds.drawHeight
                         ) {
                             return@awaitEachGesture
                         }
@@ -196,11 +189,7 @@ fun PrivacyMarkupOverlay(
         ) {
             val imgW = bitmap.width.toFloat()
             val imgH = bitmap.height.toFloat()
-            val scale = minOf(size.width / imgW, size.height / imgH)
-            val drawW = imgW * scale
-            val drawH = imgH * scale
-            val offsetX = (size.width - drawW) / 2f
-            val offsetY = (size.height - drawH) / 2f
+            val bounds = calculateImageFitBounds(size.width, size.height, imgW, imgH)
 
             val committed = strokes.toList()
             val live = if (activePoints.isNotEmpty()) {
@@ -218,8 +207,8 @@ fun PrivacyMarkupOverlay(
 
             val nativeCanvas = drawContext.canvas.nativeCanvas
             nativeCanvas.save()
-            nativeCanvas.translate(offsetX, offsetY)
-            nativeCanvas.scale(scale, scale)
+            nativeCanvas.translate(bounds.offsetX, bounds.offsetY)
+            nativeCanvas.scale(bounds.scale, bounds.scale)
             nativeCanvas.clipRect(0f, 0f, imgW, imgH)
             nativeCanvas.drawBitmap(bitmap, 0f, 0f, bitmapPaint)
 
@@ -235,14 +224,12 @@ fun PrivacyMarkupOverlay(
         }
 
         // Top Floating Instruction & Stroke Undo/Clear Bar
-        Surface(
+        ViewerOverlaySurface(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .statusBarsPadding()
                 .padding(top = 8.dp, start = 16.dp, end = 16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color.Black.copy(alpha = 0.75f),
-            contentColor = Color.White
+            alpha = 0.75f
         ) {
             Row(
                 modifier = Modifier.padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
@@ -254,43 +241,33 @@ fun PrivacyMarkupOverlay(
                     color = Color.White
                 )
                 Spacer(modifier = Modifier.width(8.dp))
-                IconButton(
+                ViewerIconButton(
+                    icon = Icons.AutoMirrored.Filled.Undo,
+                    contentDescription = "Undo Stroke",
                     onClick = {
                         if (strokes.isNotEmpty()) {
                             strokes.removeAt(strokes.lastIndex)
                         }
                     },
                     enabled = strokes.isNotEmpty()
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.Undo,
-                        contentDescription = "Undo Stroke",
-                        tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
-                    )
-                }
-                IconButton(
+                )
+                ViewerIconButton(
+                    icon = Icons.Default.DeleteOutline,
+                    contentDescription = "Clear Strokes",
                     onClick = { strokes.clear() },
                     enabled = strokes.isNotEmpty()
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Clear Strokes",
-                        tint = if (strokes.isNotEmpty()) Color.White else Color.White.copy(alpha = 0.35f)
-                    )
-                }
+                )
             }
         }
 
         // Bottom Tool Controls
-        Surface(
+        ViewerOverlaySurface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .navigationBarsPadding()
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color.Black.copy(alpha = 0.82f),
-            contentColor = Color.White
+            alpha = 0.82f
         ) {
             Column(
                 modifier = Modifier
@@ -298,7 +275,6 @@ fun PrivacyMarkupOverlay(
                     .padding(horizontal = 14.dp, vertical = 12.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                // Tool selector
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -333,7 +309,6 @@ fun PrivacyMarkupOverlay(
                     )
                 }
 
-                // Color picker for Pen & Highlighter
                 if (selectedTool == MarkupTool.PEN || selectedTool == MarkupTool.HIGHLIGHTER) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -359,7 +334,6 @@ fun PrivacyMarkupOverlay(
                     }
                 }
 
-                // Brush size slider
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -378,38 +352,26 @@ fun PrivacyMarkupOverlay(
                     )
                 }
 
-                // Cancel / Apply Actions
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    OutlinedButton(
-                        onClick = onCancel,
-                        enabled = !isApplying
-                    ) {
-                        Text("Cancel")
+                OverlayActionBar(
+                    confirmText = if (isApplying) "Applying..." else "Apply",
+                    cancelEnabled = !isApplying,
+                    confirmEnabled = strokes.isNotEmpty() && !isApplying,
+                    onCancel = onCancel,
+                    onConfirm = {
+                        if (strokes.isEmpty() || isApplying) return@OverlayActionBar
+                        isApplying = true
+                        scope.launch {
+                            val updated = repository.applyMarkup(
+                                source = bitmap,
+                                strokes = strokes.toList(),
+                                cachedBlurred = blurredBitmap,
+                                cachedPixelated = pixelatedBitmap
+                            )
+                            isApplying = false
+                            onMarkupApplied(updated)
+                        }
                     }
-
-                    Button(
-                        onClick = {
-                            if (strokes.isEmpty() || isApplying) return@Button
-                            isApplying = true
-                            scope.launch {
-                                val updated = repository.applyMarkup(
-                                    source = bitmap,
-                                    strokes = strokes.toList(),
-                                    cachedBlurred = blurredBitmap,
-                                    cachedPixelated = pixelatedBitmap
-                                )
-                                isApplying = false
-                                onMarkupApplied(updated)
-                            }
-                        },
-                        enabled = strokes.isNotEmpty() && !isApplying
-                    ) {
-                        Text(if (isApplying) "Applying..." else "Apply")
-                    }
-                }
+                )
             }
         }
     }

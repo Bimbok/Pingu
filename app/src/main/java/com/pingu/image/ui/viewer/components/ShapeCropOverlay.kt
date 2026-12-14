@@ -11,19 +11,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,27 +31,23 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.repository.ImageProcessingRepository
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Composable
 fun ShapeCropOverlay(
     bitmap: Bitmap,
+    repository: ImageProcessingRepository,
     onCropApplied: (Bitmap) -> Unit,
     onCancel: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val repository = remember(context) { ImageProcessingRepository(context) }
+    val scope = rememberCoroutineScope()
+    var selectedRatio by remember { mutableStateOf("free") } // "free", "1:1", "circle"
 
-    var selectedRatio by remember { mutableStateOf("free") } // "free", "1:1", "16:9", "circle"
-
-    // Crop box coordinates normalized (0.0 .. 1.0)
     var cropLeft by remember { mutableFloatStateOf(0.15f) }
     var cropTop by remember { mutableFloatStateOf(0.15f) }
     var cropRight by remember { mutableFloatStateOf(0.85f) }
@@ -75,7 +68,7 @@ fun ShapeCropOverlay(
                         change.consume()
                         val w = size.width.toFloat()
                         val h = size.height.toFloat()
-                        if (w <= 0 || h <= 0) return@detectDragGestures
+                        if (w <= 0f || h <= 0f) return@detectDragGestures
 
                         val dx = dragAmount.x / w
                         val dy = dragAmount.y / h
@@ -87,55 +80,52 @@ fun ShapeCropOverlay(
                     }
                 }
         ) {
-            val imgW = imageBitmap.width.toFloat()
-            val imgH = imageBitmap.height.toFloat()
-
-            val scale = minOf(size.width / imgW, size.height / imgH)
-            val drawW = imgW * scale
-            val drawH = imgH * scale
-
-            val offsetX = (size.width - drawW) / 2f
-            val offsetY = (size.height - drawH) / 2f
-
-            // Draw image centered
-            drawImage(
-                image = imageBitmap,
-                dstOffset = androidx.compose.ui.unit.IntOffset(offsetX.toInt(), offsetY.toInt()),
-                dstSize = IntSize(drawW.toInt(), drawH.toInt())
+            val bounds = calculateImageFitBounds(
+                containerWidth = size.width,
+                containerHeight = size.height,
+                imageWidth = imageBitmap.width.toFloat(),
+                imageHeight = imageBitmap.height.toFloat()
             )
 
-            // Draw crop box overlay
-            val leftPx = offsetX + (cropLeft * drawW)
-            val topPx = offsetY + (cropTop * drawH)
-            val rectWidth = (cropRight - cropLeft) * drawW
-            val rectHeight = (cropBottom - cropTop) * drawH
+            drawImage(
+                image = imageBitmap,
+                dstOffset = IntOffset(bounds.offsetX.toInt(), bounds.offsetY.toInt()),
+                dstSize = IntSize(bounds.drawWidth.toInt(), bounds.drawHeight.toInt())
+            )
+
+            val leftPx = bounds.offsetX + (cropLeft * bounds.drawWidth)
+            val topPx = bounds.offsetY + (cropTop * bounds.drawHeight)
+            val rectWidth = (cropRight - cropLeft) * bounds.drawWidth
+            val rectHeight = (cropBottom - cropTop) * bounds.drawHeight
+            val stroke = Stroke(
+                width = 3.dp.toPx(),
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f))
+            )
 
             if (selectedRatio == "circle") {
                 drawCircle(
                     color = Color.Yellow,
                     radius = minOf(rectWidth, rectHeight) / 2f,
                     center = Offset(leftPx + rectWidth / 2f, topPx + rectHeight / 2f),
-                    style = Stroke(width = 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
+                    style = stroke
                 )
             } else {
                 drawRect(
                     color = Color.Yellow,
                     topLeft = Offset(leftPx, topPx),
                     size = Size(rectWidth, rectHeight),
-                    style = Stroke(width = 3.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 10f)))
+                    style = stroke
                 )
             }
         }
 
-        // Bottom Ratio Selection & Apply Controls
-        Surface(
+        ViewerOverlaySurface(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
                 .fillMaxWidth()
                 .padding(16.dp),
-            shape = RoundedCornerShape(24.dp),
-            color = Color.Black.copy(alpha = 0.8f),
-            contentColor = Color.White
+            alpha = 0.80f
         ) {
             Column(
                 modifier = Modifier
@@ -168,26 +158,21 @@ fun ShapeCropOverlay(
                     )
                 }
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    OutlinedButton(onClick = onCancel) {
-                        Text("Cancel")
-                    }
-
-                    Button(
-                        onClick = {
-                            CoroutineScope(Dispatchers.Main).launch {
-                                val rectF = RectF(cropLeft, cropTop, cropRight, cropBottom)
-                                val cropped = repository.cropShape(bitmap, rectF, isCircle = (selectedRatio == "circle"))
-                                onCropApplied(cropped)
-                            }
+                OverlayActionBar(
+                    confirmText = "Apply Crop",
+                    onCancel = onCancel,
+                    onConfirm = {
+                        scope.launch {
+                            val rectF = RectF(cropLeft, cropTop, cropRight, cropBottom)
+                            val cropped = repository.cropShape(
+                                bitmap,
+                                rectF,
+                                isCircle = (selectedRatio == "circle")
+                            )
+                            onCropApplied(cropped)
                         }
-                    ) {
-                        Text("Apply Crop")
                     }
-                }
+                )
             }
         }
     }

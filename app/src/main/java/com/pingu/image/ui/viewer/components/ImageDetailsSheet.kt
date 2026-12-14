@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -20,9 +19,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -87,7 +83,7 @@ fun ImageDetailsSheet(
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
-                            text = formatFileSize(metadata.fileSizeBytes),
+                            text = formatByteSize(metadata.fileSizeBytes, zeroLabel = "Unknown size"),
                             style = MaterialTheme.typography.bodyMedium,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -108,91 +104,55 @@ fun ImageDetailsSheet(
                 }
 
                 // Card 1: File & Resolution Details
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    colors = CardDefaults.cardColors(
-                        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                    )
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        SectionHeader(icon = Icons.Default.Description, title = "File Specifications")
+                InfoCard {
+                    SectionHeader(icon = Icons.Default.Description, title = "File Specifications")
 
-                        DetailRow("Resolution", "${metadata.width} × ${metadata.height} px")
-                        DetailRow("Megapixels", "${DecimalFormat("#.##").format(metadata.megapixels)} MP")
-                        DetailRow("Format / MIME", metadata.mimeType)
-                        if (metadata.orientation != null) {
-                            DetailRow("EXIF Orientation", metadata.orientation)
-                        }
+                    DetailRow("Resolution", "${metadata.width} × ${metadata.height} px")
+                    DetailRow("Megapixels", "${DecimalFormat("#.##").format(metadata.megapixels)} MP")
+                    DetailRow("Format / MIME", metadata.mimeType)
+                    if (metadata.orientation != null) {
+                        DetailRow("EXIF Orientation", metadata.orientation)
                     }
                 }
 
                 // Card 2: Camera EXIF Specs (If available)
                 if (metadata.cameraMake != null || metadata.cameraModel != null || metadata.aperture != null) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            SectionHeader(icon = Icons.Default.CameraAlt, title = "Camera & Exposure")
+                    InfoCard {
+                        SectionHeader(icon = Icons.Default.CameraAlt, title = "Camera & Exposure")
 
-                            if (metadata.cameraMake != null || metadata.cameraModel != null) {
-                                DetailRow("Camera", "${metadata.cameraMake ?: ""} ${metadata.cameraModel ?: ""}".trim())
-                            }
-                            if (metadata.aperture != null) {
-                                DetailRow("Aperture", metadata.aperture)
-                            }
-                            if (metadata.exposureTime != null) {
-                                DetailRow("Shutter Speed", metadata.exposureTime)
-                            }
-                            if (metadata.iso != null) {
-                                DetailRow("ISO Speed", metadata.iso)
-                            }
-                            if (metadata.focalLength != null) {
-                                DetailRow("Focal Length", metadata.focalLength)
-                            }
-                            if (metadata.flash != null) {
-                                DetailRow("Flash", metadata.flash)
-                            }
+                        if (metadata.cameraMake != null || metadata.cameraModel != null) {
+                            DetailRow("Camera", "${metadata.cameraMake ?: ""} ${metadata.cameraModel ?: ""}".trim())
+                        }
+                        if (metadata.aperture != null) {
+                            DetailRow("Aperture", metadata.aperture)
+                        }
+                        if (metadata.exposureTime != null) {
+                            DetailRow("Shutter Speed", metadata.exposureTime)
+                        }
+                        if (metadata.iso != null) {
+                            DetailRow("ISO Speed", metadata.iso)
+                        }
+                        if (metadata.focalLength != null) {
+                            DetailRow("Focal Length", metadata.focalLength)
+                        }
+                        if (metadata.flash != null) {
+                            DetailRow("Flash", metadata.flash)
                         }
                     }
                 }
 
                 // Card 3: Date & Location Info
                 if (metadata.dateTaken.isNotEmpty() || (metadata.latitude != null && metadata.longitude != null)) {
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        colors = CardDefaults.cardColors(
-                            containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
-                        )
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            if (metadata.dateTaken.isNotEmpty()) {
-                                SectionHeader(icon = Icons.Default.Schedule, title = "Timestamp")
-                                DetailRow("Date Taken", metadata.dateTaken)
-                            }
+                    InfoCard {
+                        if (metadata.dateTaken.isNotEmpty()) {
+                            SectionHeader(icon = Icons.Default.Schedule, title = "Timestamp")
+                            DetailRow("Date Taken", metadata.dateTaken)
+                        }
 
-                            if (metadata.latitude != null && metadata.longitude != null) {
-                                Spacer(modifier = Modifier.height(4.dp))
-                                SectionHeader(icon = Icons.Default.LocationOn, title = "GPS Location")
-                                DetailRow("Coordinates", "${metadata.latitude}, ${metadata.longitude}")
-                            }
+                        if (metadata.latitude != null && metadata.longitude != null) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            SectionHeader(icon = Icons.Default.LocationOn, title = "GPS Location")
+                            DetailRow("Coordinates", "${metadata.latitude}, ${metadata.longitude}")
                         }
                     }
                 }
@@ -243,27 +203,14 @@ private fun DetailRow(label: String, value: String) {
     }
 }
 
-private fun formatFileSize(bytes: Long): String {
-    if (bytes <= 0) return "Unknown size"
-    val kb = bytes / 1024.0
-    val mb = kb / 1024.0
-    val gb = mb / 1024.0
-    val dec = DecimalFormat("#.##")
-    return when {
-        gb >= 1.0 -> "${dec.format(gb)} GB"
-        mb >= 1.0 -> "${dec.format(mb)} MB"
-        else -> "${dec.format(kb)} KB"
-    }
-}
-
 private fun copyMetadataToClipboard(context: Context, meta: ImageMetadata) {
     val text = buildString {
         appendLine("--- Image Details ---")
         appendLine("File: ${meta.fileName}")
-        appendLine("Size: ${formatFileSize(meta.fileSizeBytes)}")
+        appendLine("Size: ${formatByteSize(meta.fileSizeBytes, zeroLabel = "Unknown size")}")
         appendLine("Resolution: ${meta.width} x ${meta.height} (${DecimalFormat("#.##").format(meta.megapixels)} MP)")
         appendLine("Format: ${meta.mimeType}")
-        if (!meta.dateTaken.isNullOrEmpty()) appendLine("Date: ${meta.dateTaken}")
+        if (meta.dateTaken.isNotEmpty()) appendLine("Date: ${meta.dateTaken}")
         if (!meta.cameraMake.isNullOrEmpty() || !meta.cameraModel.isNullOrEmpty()) {
             appendLine("Camera: ${meta.cameraMake ?: ""} ${meta.cameraModel ?: ""}".trim())
         }
