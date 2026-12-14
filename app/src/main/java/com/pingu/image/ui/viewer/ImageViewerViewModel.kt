@@ -40,6 +40,8 @@ data class ImageViewerUiState(
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val recentImages: List<ImageData> = emptyList(),
+    val isLoadingMoreImages: Boolean = false,
+    val hasMoreImages: Boolean = true,
     val isSlideshowActive: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isDynamicColorEnabled: Boolean = true,
@@ -56,6 +58,8 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     private var slideshowJob: Job? = null
     private var selectImageJob: Job? = null
+    private var loadMoreJob: Job? = null
+    private var nextPageOffset: Int = 0
     private val undoStack = ArrayDeque<Bitmap>()
     private val redoStack = ArrayDeque<Bitmap>()
 
@@ -119,9 +123,16 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     suspend fun loadPreviewBitmap(uri: Uri): Bitmap? =
         repository.loadBitmap(uri, reqWidth = 1280, reqHeight = 1280)
 
+    suspend fun loadThumbnail(uri: Uri): Bitmap? =
+        repository.loadThumbnail(uri, targetSize = 160)
+
     fun onImageDeleted(deletedUri: Uri) {
+        repository.evictThumbnail(deletedUri)
         val currentList = _uiState.value.recentImages
         val deletedIndex = currentList.indexOfFirst { it.uri == deletedUri }
+        if (deletedIndex >= 0) {
+            nextPageOffset = (nextPageOffset - 1).coerceAtLeast(0)
+        }
         val updatedList = currentList.filterNot { it.uri == deletedUri }
         val wasSelected = _uiState.value.selectedUri == deletedUri
 
@@ -369,6 +380,9 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 val currentIndex = list.indexOfFirst { it.uri == _uiState.value.selectedUri }
                     .let { if (it == -1) 0 else it }
                 val nextIndex = (currentIndex + 1) % list.size
+                if (nextIndex >= list.size - 5) {
+                    loadMoreImages()
+                }
                 selectImage(list[nextIndex].uri)
             }
         }
@@ -381,13 +395,30 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun loadRecentImages() {
+        loadMoreJob?.cancel()
         viewModelScope.launch {
             try {
-                val recents = repository.getRecentImages()
-                _uiState.update { it.copy(recentImages = recents) }
+                val firstPage = repository.getImagesPage(limit = PAGE_SIZE, offset = 0)
+                _uiState.update { current ->
+                    val merged = if (current.recentImages.isEmpty()) {
+                        firstPage
+                    } else {
+                        (firstPage + current.recentImages).distinctBy { it.uri }
+                    }
+                    nextPageOffset = maxOf(firstPage.size, merged.size)
+                    current.copy(
+                        recentImages = merged,
+                        isLoadingMoreImages = false,
+                        hasMoreImages = if (current.recentImages.isEmpty()) {
+                            firstPage.size >= PAGE_SIZE
+                        } else {
+                            current.hasMoreImages || firstPage.size >= PAGE_SIZE
+                        }
+                    )
+                }
                 // Auto select first image if none selected
-                if (_uiState.value.selectedUri == null && recents.isNotEmpty()) {
-                    selectImage(recents.first().uri)
+                if (_uiState.value.selectedUri == null && firstPage.isNotEmpty()) {
+                    selectImage(firstPage.first().uri)
                 }
             } catch (e: Throwable) {
                 e.printStackTrace()
@@ -395,7 +426,37 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun loadMoreImages() {
+        val state = _uiState.value
+        if (nextPageOffset == 0 || state.isLoadingMoreImages || !state.hasMoreImages) return
+        if (loadMoreJob?.isActive == true) return
+
+        loadMoreJob = viewModelScope.launch {
+            _uiState.update { it.copy(isLoadingMoreImages = true) }
+            try {
+                val offset = nextPageOffset
+                val page = repository.getImagesPage(limit = PAGE_SIZE, offset = offset)
+                _uiState.update { current ->
+                    val existingUris = current.recentImages.mapTo(HashSet(current.recentImages.size)) { it.uri }
+                    val newItems = page.filter { it.uri !in existingUris }
+                    nextPageOffset = offset + page.size
+                    current.copy(
+                        recentImages = current.recentImages + newItems,
+                        isLoadingMoreImages = false,
+                        hasMoreImages = page.size >= PAGE_SIZE
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e.printStackTrace()
+                _uiState.update { it.copy(isLoadingMoreImages = false) }
+            }
+        }
+    }
+
     companion object {
         private const val MAX_HISTORY_STEPS = 10
+        private const val PAGE_SIZE = 40
     }
 }

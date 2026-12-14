@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Image
@@ -27,32 +28,65 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.produceState
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.model.ImageData
-import com.pingu.image.data.repository.ImageRepository
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
+
+private const val LOAD_MORE_THRESHOLD = 6
 
 @Composable
 fun ThumbnailStrip(
     visible: Boolean,
     recentImages: List<ImageData>,
     selectedUri: Uri?,
+    isLoadingMore: Boolean,
+    hasMoreImages: Boolean,
+    loadThumbnail: suspend (Uri) -> Bitmap?,
     onImageSelect: (Uri) -> Unit,
+    onLoadMore: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
-    val repository = remember(context) { ImageRepository(context) }
+    val listState = rememberLazyListState()
+    val currentOnLoadMore by rememberUpdatedState(onLoadMore)
+    val currentHasMore by rememberUpdatedState(hasMoreImages)
+    val currentIsLoadingMore by rememberUpdatedState(isLoadingMore)
+
+    LaunchedEffect(listState, recentImages.size) {
+        snapshotFlow {
+            val layoutInfo = listState.layoutInfo
+            val totalItems = layoutInfo.totalItemsCount
+            val lastVisibleIndex = layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1
+            lastVisibleIndex to totalItems
+        }.collect { (lastVisible, totalItems) ->
+            if (totalItems > 0 &&
+                lastVisible >= totalItems - LOAD_MORE_THRESHOLD &&
+                currentHasMore &&
+                !currentIsLoadingMore
+            ) {
+                currentOnLoadMore()
+            }
+        }
+    }
+
+    LaunchedEffect(selectedUri, recentImages) {
+        val index = recentImages.indexOfFirst { it.uri == selectedUri }
+        if (index >= 0) {
+            val visibleIndices = listState.layoutInfo.visibleItemsInfo.map { it.index }
+            if (index !in visibleIndices) {
+                listState.animateScrollToItem(index)
+            }
+        }
+    }
 
     AnimatedVisibility(
         visible = visible && recentImages.isNotEmpty(),
@@ -61,6 +95,7 @@ fun ThumbnailStrip(
         modifier = modifier
     ) {
         LazyRow(
+            state = listState,
             modifier = Modifier
                 .fillMaxWidth()
                 .height(90.dp),
@@ -74,9 +109,24 @@ fun ThumbnailStrip(
                 ThumbnailItem(
                     uri = image.uri,
                     isSelected = isSelected,
-                    repository = repository,
+                    loadThumbnail = loadThumbnail,
                     onClick = { onImageSelect(image.uri) }
                 )
+            }
+
+            if (isLoadingMore) {
+                item(key = "loading_more_indicator") {
+                    Box(
+                        modifier = Modifier.size(72.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(24.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
         }
     }
@@ -86,13 +136,11 @@ fun ThumbnailStrip(
 private fun ThumbnailItem(
     uri: Uri,
     isSelected: Boolean,
-    repository: ImageRepository,
+    loadThumbnail: suspend (Uri) -> Bitmap?,
     onClick: () -> Unit
 ) {
     val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
-        value = withContext(Dispatchers.IO) {
-            repository.loadThumbnail(uri, targetSize = 160)
-        }
+        value = loadThumbnail(uri)
     }
 
     val shape = RoundedCornerShape(12.dp)

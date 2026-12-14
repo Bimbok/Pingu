@@ -256,7 +256,11 @@ fun ImageViewerScreen(
                     visible = uiState.isHudVisible && !isEditOverlayActive,
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
-                    onImageSelect = { viewModel.selectImage(it) }
+                    isLoadingMore = uiState.isLoadingMoreImages,
+                    hasMoreImages = uiState.hasMoreImages,
+                    loadThumbnail = viewModel::loadThumbnail,
+                    onImageSelect = { viewModel.selectImage(it) },
+                    onLoadMore = { viewModel.loadMoreImages() }
                 )
 
                 ViewerBottomBar(
@@ -427,6 +431,19 @@ private fun ViewerCanvasContent(
                                 if (uri != null && uri != currentSelectedUri) {
                                     viewModel.selectImage(uri)
                                 }
+                            }
+                        }
+                }
+
+                LaunchedEffect(pagerState, pagerUris.size, uiState.hasMoreImages, uiState.isLoadingMoreImages) {
+                    snapshotFlow { pagerState.currentPage }
+                        .collect { page ->
+                            if (pagerUris.isNotEmpty() &&
+                                page >= pagerUris.size - 5 &&
+                                uiState.hasMoreImages &&
+                                !uiState.isLoadingMoreImages
+                            ) {
+                                viewModel.loadMoreImages()
                             }
                         }
                 }

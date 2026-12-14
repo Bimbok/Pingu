@@ -1,12 +1,15 @@
 package com.pingu.image.data.repository
 
+import android.content.ContentResolver
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.provider.MediaStore
+import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
@@ -14,6 +17,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 class ImageRepository(private val context: Context) {
+
+    private val thumbnailCache = object : LruCache<String, Bitmap>(
+        minOf(
+            16 * 1024 * 1024,
+            (Runtime.getRuntime().maxMemory() / 16L).toInt().coerceAtLeast(4 * 1024 * 1024)
+        )
+    ) {
+        override fun sizeOf(key: String, value: Bitmap): Int = value.byteCount
+    }
 
     /**
      * Loads a downsampled bitmap efficiently from Uri to prevent OOM errors.
@@ -55,10 +67,13 @@ class ImageRepository(private val context: Context) {
         }
 
     /**
-     * Efficiently loads a small thumbnail for gallery preview strip.
+     * Efficiently loads and caches a small thumbnail for gallery preview strip.
      */
     suspend fun loadThumbnail(uri: Uri, targetSize: Int = 160): Bitmap? = withContext(Dispatchers.IO) {
-        try {
+        val cacheKey = uri.toString()
+        thumbnailCache.get(cacheKey)?.takeIf { !it.isRecycled }?.let { return@withContext it }
+
+        val bitmap = try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 val size = android.util.Size(targetSize, targetSize)
                 context.contentResolver.loadThumbnail(uri, size, null)
@@ -69,6 +84,15 @@ class ImageRepository(private val context: Context) {
             // Fallback to manual downsampled decoding if system thumbnail fails
             loadBitmap(uri, reqWidth = targetSize, reqHeight = targetSize)
         }
+
+        if (bitmap != null && !bitmap.isRecycled) {
+            thumbnailCache.put(cacheKey, bitmap)
+        }
+        bitmap
+    }
+
+    fun evictThumbnail(uri: Uri) {
+        thumbnailCache.remove(uri.toString())
     }
 
     /**
@@ -204,9 +228,11 @@ class ImageRepository(private val context: Context) {
     }
 
     /**
-     * Loads recent images from device MediaStore safely.
+     * Loads a page of images from device MediaStore ordered newest-first.
      */
-    suspend fun getRecentImages(limit: Int = 30): List<ImageData> = withContext(Dispatchers.IO) {
+    suspend fun getImagesPage(limit: Int = 40, offset: Int = 0): List<ImageData> = withContext(Dispatchers.IO) {
+        if (limit <= 0 || offset < 0) return@withContext emptyList()
+
         val list = mutableListOf<ImageData>()
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -218,7 +244,6 @@ class ImageRepository(private val context: Context) {
             MediaStore.Images.Media.DATE_ADDED
         )
 
-        val sortOrder = "${MediaStore.Images.Media.DATE_ADDED} DESC"
         val queryUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
         } else {
@@ -226,46 +251,66 @@ class ImageRepository(private val context: Context) {
         }
 
         try {
-            context.contentResolver.query(
-                queryUri,
-                projection,
-                null,
-                null,
-                sortOrder
-            )?.use { cursor ->
-                val idColumn = cursor.getColumnIndex(MediaStore.Images.Media._ID)
-                val nameColumn = cursor.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
-                val sizeColumn = cursor.getColumnIndex(MediaStore.Images.Media.SIZE)
-                val widthColumn = cursor.getColumnIndex(MediaStore.Images.Media.WIDTH)
-                val heightColumn = cursor.getColumnIndex(MediaStore.Images.Media.HEIGHT)
-                val mimeColumn = cursor.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
-                val dateColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+            val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val queryArgs = Bundle().apply {
+                    putStringArray(
+                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        arrayOf(MediaStore.Images.Media.DATE_ADDED)
+                    )
+                    putInt(
+                        ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                        ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
+                    )
+                    putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
+                    putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
+                }
+                context.contentResolver.query(queryUri, projection, queryArgs, null)
+            } else {
+                val sortOrder =
+                    "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+                context.contentResolver.query(queryUri, projection, null, null, sortOrder)
+            }
+
+            cursor?.use { c ->
+                val idColumn = c.getColumnIndex(MediaStore.Images.Media._ID)
+                val nameColumn = c.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
+                val sizeColumn = c.getColumnIndex(MediaStore.Images.Media.SIZE)
+                val widthColumn = c.getColumnIndex(MediaStore.Images.Media.WIDTH)
+                val heightColumn = c.getColumnIndex(MediaStore.Images.Media.HEIGHT)
+                val mimeColumn = c.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
+                val dateColumn = c.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
 
                 if (idColumn < 0) return@use
 
-                var count = 0
-                while (cursor.moveToNext() && count < limit) {
-                    val id = cursor.getLong(idColumn)
-                    val name = if (nameColumn >= 0) cursor.getString(nameColumn) ?: "Image $id" else "Image $id"
-                    val size = if (sizeColumn >= 0) cursor.getLong(sizeColumn) else 0L
-                    val width = if (widthColumn >= 0) cursor.getInt(widthColumn) else 0
-                    val height = if (heightColumn >= 0) cursor.getInt(heightColumn) else 0
-                    val mime = if (mimeColumn >= 0) cursor.getString(mimeColumn) else null
-                    val date = if (dateColumn >= 0) cursor.getLong(dateColumn) else 0L
+                val canRead = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    true
+                } else {
+                    offset == 0 || c.moveToPosition(offset - 1)
+                }
 
-                    val contentUri = Uri.withAppendedPath(queryUri, id.toString())
-                    list.add(
-                        ImageData(
-                            uri = contentUri,
-                            displayName = name,
-                            sizeBytes = size,
-                            width = width,
-                            height = height,
-                            mimeType = mime,
-                            dateTakenEpoch = date
+                if (canRead) {
+                    while (c.moveToNext() && list.size < limit) {
+                        val id = c.getLong(idColumn)
+                        val name = if (nameColumn >= 0) c.getString(nameColumn) ?: "Image $id" else "Image $id"
+                        val size = if (sizeColumn >= 0) c.getLong(sizeColumn) else 0L
+                        val width = if (widthColumn >= 0) c.getInt(widthColumn) else 0
+                        val height = if (heightColumn >= 0) c.getInt(heightColumn) else 0
+                        val mime = if (mimeColumn >= 0) c.getString(mimeColumn) else null
+                        val date = if (dateColumn >= 0) c.getLong(dateColumn) else 0L
+
+                        val contentUri = Uri.withAppendedPath(queryUri, id.toString())
+                        list.add(
+                            ImageData(
+                                uri = contentUri,
+                                displayName = name,
+                                sizeBytes = size,
+                                width = width,
+                                height = height,
+                                mimeType = mime,
+                                dateTakenEpoch = date
+                            )
                         )
-                    )
-                    count++
+                    }
                 }
             }
         } catch (e: Throwable) {
