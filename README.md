@@ -1,13 +1,13 @@
 # Pingu
 
-Pingu is a lightweight, fast Android image viewer and quick-edit utility built with Kotlin, Jetpack Compose, and Material 3. Designed to keep dependencies minimal and binary size small (~1.3 MB release APK), it provides smooth gesture-driven browsing alongside essential on-device editing tools.
+Pingu is a lightweight, fast Android image viewer and quick-edit utility built with Kotlin, Jetpack Compose, and Material 3. Designed to keep dependencies minimal and binary size small (~1.4 MB release APK), it provides smooth gesture-driven browsing alongside essential on-device editing tools.
 
 ## Features
 
 ### Viewing and Navigation
-- **Swipe Between Images**: Smooth horizontal paging across recent gallery images with adjacent-page preview preloading (`HorizontalPager`).
+- **Swipe Between Images**: Smooth horizontal paging across all gallery images with adjacent-page preview preloading (`HorizontalPager`).
 - **Zoom and Pan**: Pinch-to-zoom, pan while zoomed, and double-tap to zoom in or reset.
-- **Thumbnail Strip**: Floating bottom thumbnail strip for quick navigation across recent images.
+- **Lazy Paginated Thumbnail Strip**: Floating bottom thumbnail strip with incremental MediaStore pagination (40 items per page), in-memory LRU thumbnail caching, and newest-first ordering.
 - **Slideshow Mode**: Auto-advancing slideshow accessible from the top overflow menu.
 - **Immersive HUD**: Tap the image canvas to toggle the floating top and bottom controls.
 - **Intent and Picker Support**: Launch images directly via Android `VIEW` / `SEND` intents or select photos with the system Photo Picker.
@@ -17,7 +17,7 @@ Pingu is a lightweight, fast Android image viewer and quick-edit utility built w
 
 ### Utility Tools (Tools Sheet)
 - **Privacy Blur / Markup**: Paint blur, pixelate mosaic, or solid marker strokes with adjustable brush size and color, stroke undo, and clear.
-- **Shape Crop**: Crop images using Free, 1:1 square, or Circle shapes.
+- **Shape Crop**: Resizable corner and edge handles with rule-of-thirds guides, aspect-ratio locking, and presets for Free, 1:1, Circle, 4:3, 3:4, 16:9, 9:16, 3:2, and 2:3.
 - **Lasso Crop**: Draw freehand crop paths directly on the image.
 - **Compress**: Reduce image file size with High, Medium, Low, or Custom quality and resolution scale presets, then apply in-place or save to gallery.
 - **Undo / Redo and Hold-to-Compare**: Up to 10 steps of edit history, a floating compare control bar, and long-press on the canvas to preview the original image.
@@ -30,6 +30,12 @@ Pingu is a lightweight, fast Android image viewer and quick-edit utility built w
 - **Adaptive Monochrome Icon**: Supports themed home screen icons on Android 13+.
 
 ## Release Notes
+
+### v1.1
+- Version bump (`versionCode = 2`, `versionName = "1.1"`).
+- Lazy paginated gallery loading across the entire MediaStore image collection (`40` items per page), in-memory LRU thumbnail cache, and newest-first sort fix.
+- Resizable Shape Crop box with corner/edge handles, rule-of-thirds overlay, accurate aspect-ratio math (`1:1` square fix), and expanded presets (`Free`, `1:1`, `Circle`, `4:3`, `3:4`, `16:9`, `9:16`, `3:2`, `2:3`).
+- Removed the redundant back button from the top bar.
 
 ### v1.0
 - Initial release (`versionCode = 1`, `versionName = "1.0"`).

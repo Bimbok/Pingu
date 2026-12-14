@@ -217,7 +217,6 @@ fun ImageViewerScreen(
             ViewerTopBar(
                 visible = uiState.isHudVisible && !isEditOverlayActive,
                 title = uiState.metadata?.fileName ?: "",
-                onBackClick = openPhotoPicker,
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
                 isSlideshowActive = uiState.isSlideshowActive,

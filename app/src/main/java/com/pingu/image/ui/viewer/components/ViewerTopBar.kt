@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.MoreVert
@@ -39,7 +38,6 @@ import androidx.compose.ui.unit.dp
 fun ViewerTopBar(
     visible: Boolean,
     title: String,
-    onBackClick: () -> Unit,
     onThemeClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
@@ -67,15 +65,9 @@ fun ViewerTopBar(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                ViewerIconButton(
-                    icon = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    onClick = onBackClick
-                )
-
                 Text(
                     text = title.ifEmpty { "Pingu Viewer" },
                     style = MaterialTheme.typography.titleMedium,
@@ -84,7 +76,7 @@ fun ViewerTopBar(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 4.dp)
+                        .padding(end = 4.dp)
                 )
 
                 ViewerIconButton(
