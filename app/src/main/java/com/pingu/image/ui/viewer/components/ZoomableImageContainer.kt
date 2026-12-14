@@ -5,6 +5,8 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
@@ -15,7 +17,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -23,19 +24,21 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.launch
-import kotlin.math.max
+import kotlin.math.hypot
 
 /**
- * Interactive canvas supporting pinch-to-zoom, pan, double-tap zoom, rotation, and flip.
+ * Interactive canvas supporting pinch-to-zoom, pan, double-tap zoom, rotation, flip,
+ * and long-press hold-to-compare against [compareBitmap].
  */
 @Composable
 fun ZoomableImageContainer(
@@ -45,7 +48,10 @@ fun ZoomableImageContainer(
     flipHorizontal: Boolean,
     flipVertical: Boolean,
     onTap: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    compareBitmap: Bitmap? = null,
+    forceShowOriginal: Boolean = false,
+    onComparingChange: (Boolean) -> Unit = {}
 ) {
     Box(
         modifier = modifier
@@ -63,16 +69,23 @@ fun ZoomableImageContainer(
             )
         } else {
             val imageBitmap = remember(bitmap) { bitmap.asImageBitmap() }
+            val compareImageBitmap = remember(compareBitmap) { compareBitmap?.asImageBitmap() }
             val scope = rememberCoroutineScope()
+            val haptic = LocalHapticFeedback.current
 
             var containerSize by remember { mutableStateOf(IntSize.Zero) }
+            var isLongPressComparing by remember(bitmap, compareBitmap) { mutableStateOf(false) }
+
+            LaunchedEffect(isLongPressComparing) {
+                onComparingChange(isLongPressComparing)
+            }
 
             // Animated Zoom & Offset
             val scaleAnim = remember { Animatable(1f) }
             val offsetXAnim = remember { Animatable(0f) }
             val offsetYAnim = remember { Animatable(0f) }
 
-            // Reset zoom when bitmap changes
+            // Reset zoom when primary bitmap changes
             LaunchedEffect(bitmap) {
                 scaleAnim.snapTo(1f)
                 offsetXAnim.snapTo(0f)
@@ -83,19 +96,63 @@ fun ZoomableImageContainer(
                 modifier = Modifier
                     .fillMaxSize()
                     .onSizeChanged { containerSize = it }
-                    .pointerInput(bitmap, rotationDegrees) {
+                    .pointerInput(bitmap, compareBitmap) {
+                        if (compareBitmap == null) return@pointerInput
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            val startPos = down.position
+                            val slop = viewConfiguration.touchSlop
+                            val timeoutMs = viewConfiguration.longPressTimeoutMillis
+
+                            val deadline = System.currentTimeMillis() + timeoutMs
+                            var cancelled = false
+                            while (System.currentTimeMillis() < deadline) {
+                                val remaining = deadline - System.currentTimeMillis()
+                                val event = withTimeoutOrNull(remaining.coerceAtLeast(1L)) {
+                                    awaitPointerEvent()
+                                } ?: break
+
+                                if (event.changes.size > 1 || event.changes.none { it.pressed }) {
+                                    cancelled = true
+                                    break
+                                }
+                                val curr = event.changes.first().position
+                                if (hypot(curr.x - startPos.x, curr.y - startPos.y) > slop) {
+                                    cancelled = true
+                                    break
+                                }
+                            }
+
+                            if (!cancelled) {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                isLongPressComparing = true
+                                try {
+                                    while (true) {
+                                        val event = awaitPointerEvent()
+                                        if (event.changes.none { it.pressed }) break
+                                    }
+                                } finally {
+                                    isLongPressComparing = false
+                                }
+                            }
+                        }
+                    }
+                    .pointerInput(bitmap, rotationDegrees, compareBitmap) {
                         detectTapGestures(
                             onTap = { onTap() },
+                            onLongPress = if (compareBitmap != null) {
+                                { /* Handled by compare pointerInput; prevents onTap on release */ }
+                            } else {
+                                null
+                            },
                             onDoubleTap = { tapOffset ->
                                 scope.launch {
                                     val currentScale = scaleAnim.value
                                     if (currentScale > 1.2f) {
-                                        // Zoom out to 1x
                                         launch { scaleAnim.animateTo(1f, spring()) }
                                         launch { offsetXAnim.animateTo(0f, spring()) }
                                         launch { offsetYAnim.animateTo(0f, spring()) }
                                     } else {
-                                        // Zoom in to 2.5x focused on tap position
                                         val targetScale = 2.5f
                                         val center = Offset(containerSize.width / 2f, containerSize.height / 2f)
                                         val targetOffsetX = (center.x - tapOffset.x) * (targetScale - 1f)
@@ -110,7 +167,7 @@ fun ZoomableImageContainer(
                         )
                     }
                     .pointerInput(bitmap, rotationDegrees) {
-                        detectTransformGestures { centroid, pan, zoom, _ ->
+                        detectTransformGestures { _, pan, zoom, _ ->
                             scope.launch {
                                 val newScale = (scaleAnim.value * zoom).coerceIn(0.8f, 10f)
                                 scaleAnim.snapTo(newScale)
@@ -119,7 +176,6 @@ fun ZoomableImageContainer(
                                     val newOffsetX = offsetXAnim.value + pan.x
                                     val newOffsetY = offsetYAnim.value + pan.y
 
-                                    // Simple boundary clamping based on container dimensions
                                     val maxPanX = (containerSize.width * (newScale - 1f)) / 2f
                                     val maxPanY = (containerSize.height * (newScale - 1f)) / 2f
 
@@ -133,13 +189,19 @@ fun ZoomableImageContainer(
                         }
                     }
             ) {
+                val activeImageBitmap =
+                    if ((isLongPressComparing || forceShowOriginal) && compareImageBitmap != null) {
+                        compareImageBitmap
+                    } else {
+                        imageBitmap
+                    }
+
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (containerSize.width == 0 || containerSize.height == 0) return@Canvas
 
-                    val imgWidth = imageBitmap.width.toFloat()
-                    val imgHeight = imageBitmap.height.toFloat()
+                    val imgWidth = activeImageBitmap.width.toFloat()
+                    val imgHeight = activeImageBitmap.height.toFloat()
 
-                    // Calculate scale to fit container
                     val scaleFit = minOf(
                         size.width / imgWidth,
                         size.height / imgHeight
@@ -151,14 +213,9 @@ fun ZoomableImageContainer(
                     val center = Offset(size.width / 2f, size.height / 2f)
 
                     withTransform({
-                        // Apply Pan & Pinch Scale
                         translate(offsetXAnim.value, offsetYAnim.value)
                         scale(scaleAnim.value, scaleAnim.value, center)
-
-                        // Apply Rotation around center
                         rotate(rotationDegrees, center)
-
-                        // Apply Flip Horizontally / Vertically
                         scale(
                             scaleX = if (flipHorizontal) -1f else 1f,
                             scaleY = if (flipVertical) -1f else 1f,
@@ -166,8 +223,8 @@ fun ZoomableImageContainer(
                         )
                     }) {
                         drawImage(
-                            image = imageBitmap,
-                            dstOffset = androidx.compose.ui.unit.IntOffset(
+                            image = activeImageBitmap,
+                            dstOffset = IntOffset(
                                 x = ((size.width - drawWidth) / 2f).toInt(),
                                 y = ((size.height - drawHeight) / 2f).toInt()
                             ),

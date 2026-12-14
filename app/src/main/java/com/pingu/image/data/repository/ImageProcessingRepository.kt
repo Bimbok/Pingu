@@ -4,14 +4,15 @@ import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BitmapShader
 import android.graphics.Canvas
-import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
+import android.graphics.Shader
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -25,6 +26,17 @@ import java.io.OutputStream
 enum class CompressionLevel {
     LOW, MEDIUM, HIGH, CUSTOM
 }
+
+enum class MarkupTool {
+    BLUR, PIXELATE, PEN, HIGHLIGHTER
+}
+
+data class MarkupStroke(
+    val tool: MarkupTool,
+    val points: List<Offset>, // Normalized 0f..1f relative to bitmap dimensions
+    val colorArgb: Int,
+    val strokeWidthRatio: Float // Relative to min(bitmap.width, bitmap.height)
+)
 
 class ImageProcessingRepository(private val context: Context) {
 
@@ -195,6 +207,212 @@ class ImageProcessingRepository(private val context: Context) {
             e.printStackTrace()
             resolver.delete(uri, null, null)
             null
+        }
+    }
+
+    /**
+     * Generates a smooth blurred copy of [source] using fast downscale + tiny box-blur + upscale.
+     */
+    suspend fun createBlurredBitmap(source: Bitmap, downscaleFactor: Int = 14): Bitmap =
+        withContext(Dispatchers.Default) {
+            val safeW = (source.width / downscaleFactor).coerceAtLeast(8)
+            val safeH = (source.height / downscaleFactor).coerceAtLeast(8)
+            val small = Bitmap.createScaledBitmap(source, safeW, safeH, true)
+            val mutableSmall = if (small.isMutable && small.config == Bitmap.Config.ARGB_8888) {
+                small
+            } else {
+                small.copy(Bitmap.Config.ARGB_8888, true).also {
+                    if (small != source) small.recycle()
+                }
+            }
+            boxBlurInPlace(mutableSmall, radius = 2)
+            val upscaled = Bitmap.createScaledBitmap(mutableSmall, source.width, source.height, true)
+            if (mutableSmall != upscaled) {
+                mutableSmall.recycle()
+            }
+            upscaled
+        }
+
+    /**
+     * Generates a crisp mosaic/pixelated copy of [source] using nearest-neighbor upscaling.
+     */
+    suspend fun createPixelatedBitmap(source: Bitmap, blockDivisor: Int = 28): Bitmap =
+        withContext(Dispatchers.Default) {
+            val safeW = (source.width / blockDivisor).coerceAtLeast(10)
+            val safeH = (source.height / blockDivisor).coerceAtLeast(10)
+            val small = Bitmap.createScaledBitmap(source, safeW, safeH, true)
+            val pixelated = Bitmap.createScaledBitmap(small, source.width, source.height, false)
+            if (small != pixelated) {
+                small.recycle()
+            }
+            pixelated
+        }
+
+    /**
+     * Bakes all [strokes] onto a fresh copy of [source].
+     */
+    suspend fun applyMarkup(
+        source: Bitmap,
+        strokes: List<MarkupStroke>,
+        cachedBlurred: Bitmap? = null,
+        cachedPixelated: Bitmap? = null
+    ): Bitmap = withContext(Dispatchers.Default) {
+        if (strokes.isEmpty()) return@withContext source
+
+        val result = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(result)
+
+        val needsBlur = strokes.any { it.tool == MarkupTool.BLUR }
+        val needsPixel = strokes.any { it.tool == MarkupTool.PIXELATE }
+
+        val blurBmp = if (needsBlur) cachedBlurred ?: createBlurredBitmap(source) else null
+        val pixelBmp = if (needsPixel) cachedPixelated ?: createPixelatedBitmap(source) else null
+
+        val blurShader = blurBmp?.let {
+            BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+        val pixelShader = pixelBmp?.let {
+            BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
+        }
+
+        drawMarkupStrokes(
+            canvas = canvas,
+            width = result.width.toFloat(),
+            height = result.height.toFloat(),
+            strokes = strokes,
+            blurShader = blurShader,
+            pixelShader = pixelShader
+        )
+
+        if (blurBmp != null && blurBmp != cachedBlurred) blurBmp.recycle()
+        if (pixelBmp != null && pixelBmp != cachedPixelated) pixelBmp.recycle()
+
+        result
+    }
+
+    private fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
+        val w = bitmap.width
+        val h = bitmap.height
+        if (w < 3 || h < 3 || radius < 1) return
+
+        val pixels = IntArray(w * h)
+        val temp = IntArray(w * h)
+        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+        val windowSize = radius * 2 + 1
+        // Horizontal pass
+        for (y in 0 until h) {
+            val rowOffset = y * w
+            for (x in 0 until w) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (dx in -radius..radius) {
+                    val sx = (x + dx).coerceIn(0, w - 1)
+                    val p = pixels[rowOffset + sx]
+                    a += (p ushr 24) and 0xFF
+                    r += (p ushr 16) and 0xFF
+                    g += (p ushr 8) and 0xFF
+                    b += p and 0xFF
+                }
+                temp[rowOffset + x] =
+                    ((a / windowSize) shl 24) or
+                        ((r / windowSize) shl 16) or
+                        ((g / windowSize) shl 8) or
+                        (b / windowSize)
+            }
+        }
+
+        // Vertical pass
+        for (x in 0 until w) {
+            for (y in 0 until h) {
+                var a = 0; var r = 0; var g = 0; var b = 0
+                for (dy in -radius..radius) {
+                    val sy = (y + dy).coerceIn(0, h - 1)
+                    val p = temp[sy * w + x]
+                    a += (p ushr 24) and 0xFF
+                    r += (p ushr 16) and 0xFF
+                    g += (p ushr 8) and 0xFF
+                    b += p and 0xFF
+                }
+                pixels[y * w + x] =
+                    ((a / windowSize) shl 24) or
+                        ((r / windowSize) shl 16) or
+                        ((g / windowSize) shl 8) or
+                        (b / windowSize)
+            }
+        }
+
+        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+    }
+
+    companion object {
+        fun drawMarkupStrokes(
+            canvas: Canvas,
+            width: Float,
+            height: Float,
+            strokes: List<MarkupStroke>,
+            blurShader: BitmapShader?,
+            pixelShader: BitmapShader?
+        ) {
+            if (strokes.isEmpty() || width <= 0f || height <= 0f) return
+            val minDim = minOf(width, height)
+
+            val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.STROKE
+                strokeCap = Paint.Cap.ROUND
+                strokeJoin = Paint.Join.ROUND
+            }
+            val dotPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                style = Paint.Style.FILL
+            }
+            val path = Path()
+
+            for (stroke in strokes) {
+                val pts = stroke.points
+                if (pts.isEmpty()) continue
+
+                val strokePx = (stroke.strokeWidthRatio * minDim).coerceAtLeast(4f)
+                val activeShader = when (stroke.tool) {
+                    MarkupTool.BLUR -> blurShader
+                    MarkupTool.PIXELATE -> pixelShader
+                    MarkupTool.PEN, MarkupTool.HIGHLIGHTER -> null
+                }
+
+                val alpha = if (stroke.tool == MarkupTool.HIGHLIGHTER) 110 else 255
+
+                if (pts.size == 1) {
+                    dotPaint.shader = activeShader
+                    dotPaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
+                    dotPaint.alpha = alpha
+                    canvas.drawCircle(
+                        pts[0].x * width,
+                        pts[0].y * height,
+                        strokePx / 2f,
+                        dotPaint
+                    )
+                } else {
+                    strokePaint.shader = activeShader
+                    strokePaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
+                    strokePaint.alpha = alpha
+                    strokePaint.strokeWidth = strokePx
+
+                    path.reset()
+                    var prevX = pts[0].x * width
+                    var prevY = pts[0].y * height
+                    path.moveTo(prevX, prevY)
+
+                    for (i in 1 until pts.size) {
+                        val currX = pts[i].x * width
+                        val currY = pts[i].y * height
+                        val midX = (prevX + currX) / 2f
+                        val midY = (prevY + currY) / 2f
+                        path.quadTo(prevX, prevY, midX, midY)
+                        prevX = currX
+                        prevY = currY
+                    }
+                    path.lineTo(prevX, prevY)
+                    canvas.drawPath(path, strokePaint)
+                }
+            }
         }
     }
 }

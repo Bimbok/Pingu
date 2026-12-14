@@ -14,10 +14,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.AddPhotoAlternate
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Slideshow
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.DropdownMenu
@@ -43,8 +41,6 @@ fun ViewerTopBar(
     visible: Boolean,
     title: String,
     onBackClick: () -> Unit,
-    onInfoClick: () -> Unit,
-    onShareClick: () -> Unit,
     onThemeClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
@@ -98,22 +94,6 @@ fun ViewerTopBar(
                     Icon(
                         imageVector = Icons.Default.Palette,
                         contentDescription = "Theme Settings",
-                        tint = Color.White
-                    )
-                }
-
-                IconButton(onClick = onInfoClick) {
-                    Icon(
-                        imageVector = Icons.Default.Info,
-                        contentDescription = "Image Details",
-                        tint = Color.White
-                    )
-                }
-
-                IconButton(onClick = onShareClick) {
-                    Icon(
-                        imageVector = Icons.Default.Share,
-                        contentDescription = "Share",
                         tint = Color.White
                     )
                 }

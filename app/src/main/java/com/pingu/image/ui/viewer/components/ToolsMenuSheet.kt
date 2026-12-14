@@ -13,7 +13,11 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
@@ -40,6 +44,7 @@ data class ToolItem(
     val id: String,
     val title: String,
     val icon: ImageVector,
+    val enabled: Boolean = true,
     val onClick: () -> Unit
 )
 
@@ -47,9 +52,15 @@ data class ToolItem(
 @Composable
 fun ToolsMenuSheet(
     sheetState: SheetState,
+    canUndo: Boolean,
+    canRedo: Boolean,
     onCompressClick: () -> Unit,
     onShapeCropClick: () -> Unit,
     onLassoCropClick: () -> Unit,
+    onMarkupClick: () -> Unit,
+    onUndoClick: () -> Unit,
+    onRedoClick: () -> Unit,
+    onCompareClick: () -> Unit,
     onRotateClick: () -> Unit,
     onInfoClick: () -> Unit,
     onShareClick: () -> Unit,
@@ -58,14 +69,18 @@ fun ToolsMenuSheet(
     onDismissRequest: () -> Unit
 ) {
     val tools = listOf(
-        ToolItem("compress", "Compress", Icons.Default.Compress, onCompressClick),
-        ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, onShapeCropClick),
-        ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, onLassoCropClick),
-        ToolItem("rotate", "Rotate/Flip", Icons.AutoMirrored.Filled.RotateRight, onRotateClick),
-        ToolItem("details", "Details", Icons.Default.Info, onInfoClick),
-        ToolItem("share", "Share", Icons.Default.Share, onShareClick),
-        ToolItem("save", "Save to Gallery", Icons.Default.Save, onSaveClick),
-        ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, onWallpaperClick)
+        ToolItem("markup", "Blur / Markup", Icons.Default.BlurOn, true, onMarkupClick),
+        ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, true, onShapeCropClick),
+        ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, true, onLassoCropClick),
+        ToolItem("compress", "Compress", Icons.Default.Compress, true, onCompressClick),
+        ToolItem("undo", "Undo", Icons.AutoMirrored.Filled.Undo, canUndo, onUndoClick),
+        ToolItem("redo", "Redo", Icons.AutoMirrored.Filled.Redo, canRedo, onRedoClick),
+        ToolItem("compare", "Compare", Icons.Default.Compare, canUndo, onCompareClick),
+        ToolItem("rotate", "Rotate/Flip", Icons.AutoMirrored.Filled.RotateRight, true, onRotateClick),
+        ToolItem("details", "Details", Icons.Default.Info, true, onInfoClick),
+        ToolItem("share", "Share", Icons.Default.Share, true, onShareClick),
+        ToolItem("save", "Save to Gallery", Icons.Default.Save, true, onSaveClick),
+        ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, true, onWallpaperClick)
     )
 
     ModalBottomSheet(
@@ -106,12 +121,14 @@ fun ToolsMenuSheet(
 
 @Composable
 private fun ToolGridCell(tool: ToolItem, onDismiss: () -> Unit) {
+    val contentAlpha = if (tool.enabled) 1f else 0.35f
+
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
         modifier = Modifier
             .fillMaxWidth()
-            .clickable {
+            .clickable(enabled = tool.enabled) {
                 onDismiss()
                 tool.onClick()
             }
@@ -120,7 +137,7 @@ private fun ToolGridCell(tool: ToolItem, onDismiss: () -> Unit) {
         Icon(
             imageVector = tool.icon,
             contentDescription = tool.title,
-            tint = MaterialTheme.colorScheme.onSurface,
+            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
             modifier = Modifier.size(28.dp)
         )
 
@@ -129,7 +146,7 @@ private fun ToolGridCell(tool: ToolItem, onDismiss: () -> Unit) {
         Text(
             text = tool.title,
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
             textAlign = TextAlign.Center,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis

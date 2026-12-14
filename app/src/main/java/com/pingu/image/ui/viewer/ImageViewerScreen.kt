@@ -10,27 +10,54 @@ import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
 import com.pingu.image.ui.viewer.components.LassoCropOverlay
+import com.pingu.image.ui.viewer.components.PrivacyMarkupOverlay
 import com.pingu.image.ui.viewer.components.ShapeCropOverlay
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
 import com.pingu.image.ui.viewer.components.ThumbnailStrip
@@ -47,6 +74,9 @@ fun ImageViewerScreen(
 ) {
     val context = LocalContext.current
     val uiState by viewModel.uiState.collectAsState()
+
+    var isLongPressComparing by remember { mutableStateOf(false) }
+    var isHoldCompareButtonPressed by remember { mutableStateOf(false) }
 
     // Handle Toast notifications
     LaunchedEffect(uiState.toastMessage) {
@@ -98,6 +128,10 @@ fun ImageViewerScreen(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isEditOverlayActive =
+        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive
+    val isShowingOriginal =
+        (isLongPressComparing || isHoldCompareButtonPressed) && uiState.canUndo && uiState.originalBitmap != null
 
     Scaffold(
         modifier = Modifier.fillMaxSize(),
@@ -107,7 +141,7 @@ fun ImageViewerScreen(
         Box(
             modifier = Modifier.fillMaxSize()
         ) {
-            // Central Interactive Zoomable Canvas or Active Crop Screen
+            // Central Interactive Zoomable Canvas or Active Edit Overlay
             if (uiState.isShapeCropActive && uiState.bitmap != null) {
                 ShapeCropOverlay(
                     bitmap = uiState.bitmap!!,
@@ -124,6 +158,14 @@ fun ImageViewerScreen(
                     },
                     onCancel = { viewModel.setLassoCropActive(false) }
                 )
+            } else if (uiState.isMarkupActive && uiState.bitmap != null) {
+                PrivacyMarkupOverlay(
+                    bitmap = uiState.bitmap!!,
+                    onMarkupApplied = { markedBmp ->
+                        viewModel.applyNewBitmap(markedBmp, "Markup Applied")
+                    },
+                    onCancel = { viewModel.setMarkupActive(false) }
+                )
             } else {
                 ZoomableImageContainer(
                     bitmap = uiState.bitmap,
@@ -131,23 +173,42 @@ fun ImageViewerScreen(
                     rotationDegrees = uiState.rotationDegrees,
                     flipHorizontal = uiState.flipHorizontal,
                     flipVertical = uiState.flipVertical,
-                    onTap = { viewModel.toggleHudVisibility() }
+                    onTap = { viewModel.toggleHudVisibility() },
+                    compareBitmap = if (uiState.canUndo) uiState.originalBitmap else null,
+                    forceShowOriginal = isHoldCompareButtonPressed,
+                    onComparingChange = { isLongPressComparing = it }
                 )
+            }
+
+            // ORIGINAL indicator badge while holding to compare
+            if (isShowingOriginal && !isEditOverlayActive) {
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp),
+                    shape = RoundedCornerShape(16.dp),
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                    shadowElevation = 4.dp
+                ) {
+                    Text(
+                        text = "ORIGINAL",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                    )
+                }
             }
 
             // Top Floating Pill Bar
             ViewerTopBar(
-                visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
+                visible = uiState.isHudVisible && !isEditOverlayActive,
                 title = uiState.metadata?.fileName ?: "",
                 onBackClick = {
                     photoPickerLauncher.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
-                },
-                onInfoClick = { viewModel.setDetailsSheetVisible(true) },
-                onShareClick = {
-                    uiState.selectedUri?.let { shareImage(context, it) }
-                        ?: Toast.makeText(context, "No image to share", Toast.LENGTH_SHORT).show()
                 },
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
@@ -168,17 +229,115 @@ fun ImageViewerScreen(
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
+                // Floating Compare & Undo/Redo Pill Bar when Compare mode is active
+                if (uiState.isCompareModeActive && (uiState.canUndo || uiState.canRedo) && !isEditOverlayActive) {
+                    Surface(
+                        modifier = Modifier.padding(bottom = 8.dp),
+                        shape = RoundedCornerShape(24.dp),
+                        color = Color.Black.copy(alpha = 0.80f),
+                        contentColor = Color.White,
+                        shadowElevation = 6.dp
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.undo() },
+                                enabled = uiState.canUndo
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
+                                    contentDescription = "Undo",
+                                    tint = if (uiState.canUndo) Color.White else Color.White.copy(alpha = 0.35f)
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { viewModel.redo() },
+                                enabled = uiState.canRedo
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Redo,
+                                    contentDescription = "Redo",
+                                    tint = if (uiState.canRedo) Color.White else Color.White.copy(alpha = 0.35f)
+                                )
+                            }
+
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = if (isHoldCompareButtonPressed) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    Color.White.copy(alpha = 0.14f)
+                                },
+                                contentColor = if (isHoldCompareButtonPressed) {
+                                    MaterialTheme.colorScheme.onPrimary
+                                } else {
+                                    Color.White
+                                },
+                                modifier = Modifier.pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        down.consume()
+                                        isHoldCompareButtonPressed = true
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                if (event.changes.none { it.pressed }) break
+                                            }
+                                        } finally {
+                                            isHoldCompareButtonPressed = false
+                                        }
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Compare,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = if (isHoldCompareButtonPressed) "Original" else "Hold to Compare",
+                                        style = MaterialTheme.typography.labelMedium
+                                    )
+                                }
+                            }
+
+                            IconButton(
+                                onClick = {
+                                    isHoldCompareButtonPressed = false
+                                    viewModel.setCompareModeActive(false)
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = "Close Compare",
+                                    tint = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+
                 ThumbnailStrip(
-                    visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
+                    visible = uiState.isHudVisible && !isEditOverlayActive,
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
                     onImageSelect = { viewModel.selectImage(it) }
                 )
 
                 ViewerBottomBar(
-                    visible = uiState.isHudVisible && !uiState.isShapeCropActive && !uiState.isLassoCropActive,
+                    visible = uiState.isHudVisible && !isEditOverlayActive,
                     onToolsClick = { viewModel.setToolsSheetVisible(true) },
                     onRotateLeftClick = { viewModel.rotateLeft() },
                     onRotateRightClick = { viewModel.rotateRight() },
@@ -193,9 +352,15 @@ fun ImageViewerScreen(
             if (uiState.isToolsSheetVisible) {
                 ToolsMenuSheet(
                     sheetState = toolsSheetState,
+                    canUndo = uiState.canUndo,
+                    canRedo = uiState.canRedo,
                     onCompressClick = { viewModel.setCompressDialogVisible(true) },
                     onShapeCropClick = { viewModel.setShapeCropActive(true) },
                     onLassoCropClick = { viewModel.setLassoCropActive(true) },
+                    onMarkupClick = { viewModel.setMarkupActive(true) },
+                    onUndoClick = { viewModel.undo() },
+                    onRedoClick = { viewModel.redo() },
+                    onCompareClick = { viewModel.setCompareModeActive(true) },
                     onRotateClick = { viewModel.rotateRight() },
                     onInfoClick = { viewModel.setDetailsSheetVisible(true) },
                     onShareClick = {

@@ -20,6 +20,7 @@ import kotlinx.coroutines.launch
 
 data class ImageViewerUiState(
     val selectedUri: Uri? = null,
+    val originalBitmap: Bitmap? = null,
     val bitmap: Bitmap? = null,
     val metadata: ImageMetadata? = null,
     val isLoading: Boolean = false,
@@ -33,6 +34,10 @@ data class ImageViewerUiState(
     val isCompressDialogVisible: Boolean = false,
     val isShapeCropActive: Boolean = false,
     val isLassoCropActive: Boolean = false,
+    val isMarkupActive: Boolean = false,
+    val isCompareModeActive: Boolean = false,
+    val canUndo: Boolean = false,
+    val canRedo: Boolean = false,
     val recentImages: List<ImageData> = emptyList(),
     val isSlideshowActive: Boolean = false,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -49,6 +54,8 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     val uiState: StateFlow<ImageViewerUiState> = _uiState.asStateFlow()
 
     private var slideshowJob: Job? = null
+    private val undoStack = ArrayDeque<Bitmap>()
+    private val redoStack = ArrayDeque<Bitmap>()
 
     init {
         loadRecentImages()
@@ -57,6 +64,8 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     fun selectImage(uri: Uri) {
         viewModelScope.launch {
             try {
+                undoStack.clear()
+                redoStack.clear()
                 _uiState.update {
                     it.copy(
                         selectedUri = uri,
@@ -65,7 +74,11 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                         flipHorizontal = false,
                         flipVertical = false,
                         isShapeCropActive = false,
-                        isLassoCropActive = false
+                        isLassoCropActive = false,
+                        isMarkupActive = false,
+                        isCompareModeActive = false,
+                        canUndo = false,
+                        canRedo = false
                     )
                 }
 
@@ -74,6 +87,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
                 _uiState.update {
                     it.copy(
+                        originalBitmap = bitmap,
                         bitmap = bitmap,
                         metadata = metadata,
                         isLoading = false
@@ -140,7 +154,23 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isLassoCropActive = active) }
     }
 
+    fun setMarkupActive(active: Boolean) {
+        _uiState.update { it.copy(isMarkupActive = active) }
+    }
+
+    fun setCompareModeActive(active: Boolean) {
+        _uiState.update { it.copy(isCompareModeActive = active) }
+    }
+
     fun applyNewBitmap(newBitmap: Bitmap, message: String = "Image updated") {
+        val currentBitmap = _uiState.value.bitmap
+        if (currentBitmap != null && currentBitmap != newBitmap) {
+            if (undoStack.size >= MAX_HISTORY_STEPS) {
+                undoStack.removeFirst()
+            }
+            undoStack.addLast(currentBitmap)
+            redoStack.clear()
+        }
         _uiState.update {
             it.copy(
                 bitmap = newBitmap,
@@ -149,7 +179,57 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 flipVertical = false,
                 isShapeCropActive = false,
                 isLassoCropActive = false,
+                isMarkupActive = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
                 toastMessage = message
+            )
+        }
+    }
+
+    fun undo() {
+        val currentBitmap = _uiState.value.bitmap ?: return
+        if (undoStack.isEmpty()) return
+
+        val previousBitmap = undoStack.removeLast()
+        if (redoStack.size >= MAX_HISTORY_STEPS) {
+            redoStack.removeFirst()
+        }
+        redoStack.addLast(currentBitmap)
+
+        _uiState.update {
+            it.copy(
+                bitmap = previousBitmap,
+                rotationDegrees = 0f,
+                flipHorizontal = false,
+                flipVertical = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                isCompareModeActive = if (undoStack.isEmpty() && redoStack.isEmpty()) false else it.isCompareModeActive,
+                toastMessage = "Undone"
+            )
+        }
+    }
+
+    fun redo() {
+        val currentBitmap = _uiState.value.bitmap ?: return
+        if (redoStack.isEmpty()) return
+
+        val nextBitmap = redoStack.removeLast()
+        if (undoStack.size >= MAX_HISTORY_STEPS) {
+            undoStack.removeFirst()
+        }
+        undoStack.addLast(currentBitmap)
+
+        _uiState.update {
+            it.copy(
+                bitmap = nextBitmap,
+                rotationDegrees = 0f,
+                flipHorizontal = false,
+                flipVertical = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty(),
+                toastMessage = "Redone"
             )
         }
     }
@@ -227,5 +307,9 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 e.printStackTrace()
             }
         }
+    }
+
+    companion object {
+        private const val MAX_HISTORY_STEPS = 10
     }
 }
