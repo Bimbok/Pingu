@@ -109,27 +109,28 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
-     * Crops image along a freehand lasso path drawn on screen.
+     * Crops image along a freehand lasso path whose points are normalized to 0..1.
      */
     suspend fun cropLasso(
         bitmap: Bitmap,
-        touchPoints: List<Offset>,
-        containerWidth: Float,
-        containerHeight: Float
+        normalizedPoints: List<Offset>
     ): Bitmap = withContext(Dispatchers.IO) {
-        if (touchPoints.size < 3 || containerWidth <= 0 || containerHeight <= 0) {
+        if (normalizedPoints.size < 3) {
             return@withContext bitmap
         }
 
-        val scaleX = bitmap.width / containerWidth
-        val scaleY = bitmap.height / containerHeight
-
         val path = Path().apply {
-            val first = touchPoints.first()
-            moveTo(first.x * scaleX, first.y * scaleY)
-            for (i in 1 until touchPoints.size) {
-                val pt = touchPoints[i]
-                lineTo(pt.x * scaleX, pt.y * scaleY)
+            val first = normalizedPoints.first()
+            moveTo(
+                first.x.coerceIn(0f, 1f) * bitmap.width,
+                first.y.coerceIn(0f, 1f) * bitmap.height
+            )
+            for (i in 1 until normalizedPoints.size) {
+                val point = normalizedPoints[i]
+                lineTo(
+                    point.x.coerceIn(0f, 1f) * bitmap.width,
+                    point.y.coerceIn(0f, 1f) * bitmap.height
+                )
             }
             close()
         }
@@ -137,6 +138,9 @@ class ImageProcessingRepository(private val context: Context) {
         // Compute path bounds
         val bounds = RectF()
         path.computeBounds(bounds, true)
+        if (bounds.width() < 1f || bounds.height() < 1f) {
+            return@withContext bitmap
+        }
 
         val cropLeft = bounds.left.toInt().coerceIn(0, bitmap.width - 1)
         val cropTop = bounds.top.toInt().coerceIn(0, bitmap.height - 1)
