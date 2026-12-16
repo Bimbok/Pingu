@@ -1,5 +1,6 @@
 package com.pingu.image.data.repository
 
+import com.pingu.image.data.model.ExportImageFormat
 import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.SlideshowConfig
 import org.junit.Assert.assertEquals
@@ -151,5 +152,78 @@ class GalleryLogicTest {
     @Test
     fun `slideshow intervals match required choices`() {
         assertEquals(listOf(2, 3, 5, 10), SlideshowConfig.INTERVAL_CHOICES)
+    }
+
+    @Test
+    fun `buildColorAdjustMatrix returns identity when neutral`() {
+        val m = buildColorAdjustMatrix(brightness = 0f, contrast = 1f, saturation = 1f)
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        assertEquals(20, m.size)
+        for (i in m.indices) {
+            assertEquals(identity[i], m[i], 0.0001f)
+        }
+    }
+
+    @Test
+    fun `buildColorAdjustMatrix applies brightness offset and grayscale at zero saturation`() {
+        val m = buildColorAdjustMatrix(brightness = 0.5f, contrast = 1f, saturation = 0f)
+        assertEquals(0.213f, m[0], 0.0001f)
+        assertEquals(0.715f, m[1], 0.0001f)
+        assertEquals(0.072f, m[2], 0.0001f)
+        assertEquals(50f, m[4], 0.0001f)
+        assertEquals(50f, m[9], 0.0001f)
+        assertEquals(50f, m[14], 0.0001f)
+    }
+
+    @Test
+    fun `calculateResizedDimensions preserves aspect when locked`() {
+        val (w1, h1) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 800,
+            desiredHeight = 999,
+            lockAspect = true,
+            widthChanged = true
+        )
+        assertEquals(800, w1)
+        assertEquals(400, h1)
+
+        val (w2, h2) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 999,
+            desiredHeight = 600,
+            lockAspect = true,
+            widthChanged = false
+        )
+        assertEquals(1200, w2)
+        assertEquals(600, h2)
+    }
+
+    @Test
+    fun `calculateResizedDimensions allows exact free dimensions when unlocked`() {
+        val (w, h) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 512,
+            desiredHeight = 512,
+            lockAspect = false,
+            widthChanged = true
+        )
+        assertEquals(512, w)
+        assertEquals(512, h)
+    }
+
+    @Test
+    fun `export formats cover jpeg png and webp`() {
+        assertEquals(
+            listOf(ExportImageFormat.JPEG, ExportImageFormat.PNG, ExportImageFormat.WEBP),
+            ExportImageFormat.entries
+        )
     }
 }

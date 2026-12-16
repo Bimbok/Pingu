@@ -13,6 +13,7 @@ import android.provider.MediaStore
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
 import com.pingu.image.data.model.GallerySortOrder
+import com.pingu.image.data.model.ImageAlbum
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
 import kotlinx.coroutines.Dispatchers
@@ -231,17 +232,20 @@ class ImageRepository(private val context: Context) {
     }
 
     /**
-     * Loads a page of images from device MediaStore ordered by [sortOrder].
+     * Loads a page of images from device MediaStore ordered by [sortOrder], optionally filtered by [bucketId].
      */
     suspend fun getImagesPage(
         limit: Int = 40,
         offset: Int = 0,
-        sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST
+        sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST,
+        bucketId: String? = null
     ): List<ImageData> = withContext(Dispatchers.IO) {
         if (limit <= 0 || offset < 0) return@withContext emptyList()
 
         val list = mutableListOf<ImageData>()
         val queryUri = mediaStoreCollectionUri()
+        val selection = bucketId?.let { "${MediaStore.Images.Media.BUCKET_ID} = ?" }
+        val selectionArgs = bucketId?.let { arrayOf(it) }
 
         try {
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -258,6 +262,10 @@ class ImageRepository(private val context: Context) {
                     putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, sortDirection)
                     if (sortOrder == GallerySortOrder.FILENAME) {
                         putInt(ContentResolver.QUERY_ARG_SORT_COLLATION, Collator.PRIMARY)
+                    }
+                    if (selection != null && selectionArgs != null) {
+                        putString(ContentResolver.QUERY_ARG_SQL_SELECTION, selection)
+                        putStringArray(ContentResolver.QUERY_ARG_SQL_SELECTION_ARGS, selectionArgs)
                     }
                     putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
                     putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
@@ -277,7 +285,7 @@ class ImageRepository(private val context: Context) {
                     GallerySortOrder.FILENAME ->
                         "${MediaStore.Images.Media.DISPLAY_NAME} COLLATE NOCASE ASC, ${MediaStore.Images.Media._ID} ASC"
                 }
-                context.contentResolver.query(queryUri, IMAGE_PROJECTION, null, null, legacySortOrder)
+                context.contentResolver.query(queryUri, IMAGE_PROJECTION, selection, selectionArgs, legacySortOrder)
             }
 
             cursor?.use { c ->
@@ -304,6 +312,108 @@ class ImageRepository(private val context: Context) {
 
         list
     }
+
+    /**
+     * Queries MediaStore buckets to build album folders (Camera, Screenshots, Downloads, etc.).
+     */
+    suspend fun getAlbums(): List<ImageAlbum> = withContext(Dispatchers.IO) {
+        val queryUri = mediaStoreCollectionUri()
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATE_ADDED
+        )
+        val albumsByBucket = linkedMapOf<String, MutableAlbumEntry>()
+        var totalCount = 0
+        var newestCoverUri: Uri? = null
+
+        try {
+            val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val queryArgs = Bundle().apply {
+                    putStringArray(
+                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        arrayOf(MediaStore.Images.Media.DATE_ADDED)
+                    )
+                    putInt(
+                        ContentResolver.QUERY_ARG_SORT_DIRECTION,
+                        ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
+                    )
+                }
+                context.contentResolver.query(queryUri, projection, queryArgs, null)
+            } else {
+                context.contentResolver.query(
+                    queryUri,
+                    projection,
+                    null,
+                    null,
+                    "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+                )
+            }
+
+            cursor?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Images.Media._ID)
+                val bucketIdCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+                val bucketNameCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                if (idCol < 0 || bucketIdCol < 0) return@use
+
+                while (c.moveToNext()) {
+                    val id = c.getLong(idCol)
+                    val contentUri = Uri.withAppendedPath(queryUri, id.toString())
+                    val bucketId = c.getString(bucketIdCol) ?: continue
+                    val bucketName = if (bucketNameCol >= 0) {
+                        c.getString(bucketNameCol)?.takeIf { it.isNotBlank() } ?: "Folder"
+                    } else {
+                        "Folder"
+                    }
+
+                    totalCount++
+                    if (newestCoverUri == null) newestCoverUri = contentUri
+
+                    val existing = albumsByBucket[bucketId]
+                    if (existing == null) {
+                        albumsByBucket[bucketId] = MutableAlbumEntry(
+                            bucketId = bucketId,
+                            name = bucketName,
+                            count = 1,
+                            coverUri = contentUri
+                        )
+                    } else {
+                        existing.count++
+                    }
+                }
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+        }
+
+        val sortedBuckets = albumsByBucket.values
+            .map { ImageAlbum(it.bucketId, it.name, it.count, it.coverUri) }
+            .sortedWith(
+                compareByDescending<ImageAlbum> { it.imageCount }
+                    .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name }
+            )
+
+        if (totalCount == 0) {
+            emptyList()
+        } else {
+            listOf(
+                ImageAlbum(
+                    bucketId = null,
+                    name = "All Photos",
+                    imageCount = totalCount,
+                    coverUri = newestCoverUri
+                )
+            ) + sortedBuckets
+        }
+    }
+
+    private class MutableAlbumEntry(
+        val bucketId: String,
+        val name: String,
+        var count: Int,
+        val coverUri: Uri
+    )
 
     /**
      * Resolves a set of favorite URIs into [ImageData] entries sorted by [sortOrder].

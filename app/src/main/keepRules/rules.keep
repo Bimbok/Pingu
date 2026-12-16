@@ -1,13 +1,9 @@
-# Keep all app package classes, ViewModels, and Data Models
--keep class com.pingu.image.** { *; }
+# Keep Android entry points instantiated via manifest / reflection
+-keep class com.pingu.image.MainActivity {
+    public <init>();
+}
 
-# Keep ViewModel constructors for reflection
 -keep class * extends androidx.lifecycle.ViewModel {
     public <init>(...);
     public <init>(android.app.Application);
-}
-
-# Keep Activity constructors
--keep class * extends androidx.activity.ComponentActivity {
-    public <init>();
 }

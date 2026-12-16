@@ -18,6 +18,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Slideshow
@@ -48,6 +49,8 @@ fun ViewerTopBar(
     onFavoriteToggle: () -> Unit,
     showFavoritesOnly: Boolean,
     onFavoritesOnlyToggle: () -> Unit,
+    isAlbumFiltered: Boolean,
+    onAlbumsClick: () -> Unit,
     onSortClick: () -> Unit,
     onThemeClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
@@ -91,6 +94,13 @@ fun ViewerTopBar(
                 )
 
                 ViewerIconButton(
+                    icon = Icons.Default.FolderOpen,
+                    contentDescription = "Albums",
+                    onClick = onAlbumsClick,
+                    tint = if (isAlbumFiltered) MaterialTheme.colorScheme.primary else Color.White
+                )
+
+                ViewerIconButton(
                     icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
                     contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
                     onClick = onFavoriteToggle,
@@ -110,6 +120,7 @@ fun ViewerTopBar(
                     onMenuClick = { menuExpanded = true },
                     showFavoritesOnly = showFavoritesOnly,
                     onFavoritesOnlyToggle = onFavoritesOnlyToggle,
+                    onAlbumsClick = onAlbumsClick,
                     onSortClick = onSortClick,
                     onSlideshowToggle = onSlideshowToggle,
                     isSlideshowActive = isSlideshowActive,
@@ -130,6 +141,7 @@ private fun BoxMenu(
     onMenuClick: () -> Unit,
     showFavoritesOnly: Boolean,
     onFavoritesOnlyToggle: () -> Unit,
+    onAlbumsClick: () -> Unit,
     onSortClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
@@ -157,6 +169,17 @@ private fun BoxMenu(
                 onClick = {
                     onDismiss()
                     onPickImageClick()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Albums") },
+                leadingIcon = {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                },
+                onClick = {
+                    onDismiss()
+                    onAlbumsClick()
                 }
             )
 

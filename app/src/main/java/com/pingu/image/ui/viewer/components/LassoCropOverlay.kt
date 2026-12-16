@@ -25,8 +25,6 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.repository.ImageProcessingRepository
 import kotlinx.coroutines.launch
@@ -86,11 +84,7 @@ fun LassoCropOverlay(
                 imageWidth = imageBitmap.width.toFloat(),
                 imageHeight = imageBitmap.height.toFloat()
             )
-            drawImage(
-                image = imageBitmap,
-                dstOffset = IntOffset(bounds.offsetX.toInt(), bounds.offsetY.toInt()),
-                dstSize = IntSize(bounds.drawWidth.toInt(), bounds.drawHeight.toInt())
-            )
+            drawFittedImage(imageBitmap, bounds)
 
             if (normalizedPoints.size > 1) {
                 val lassoPath = Path().apply {

@@ -1,18 +1,20 @@
 package com.pingu.image.ui.viewer
 
 import android.app.Application
-import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pingu.image.data.model.ExportImageFormat
 import com.pingu.image.data.model.ExportedImage
 import com.pingu.image.data.model.GallerySortOrder
+import com.pingu.image.data.model.ImageAlbum
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
 import com.pingu.image.data.model.SlideshowConfig
 import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
+import com.pingu.image.data.repository.ViewerPreferences
 import com.pingu.image.data.repository.selectNextSlideshowItem
 import com.pingu.image.data.repository.sortGalleryImages
 import com.pingu.image.ui.viewer.components.ThemeMode
@@ -42,12 +44,18 @@ data class ImageViewerUiState(
     val isShapeCropActive: Boolean = false,
     val isLassoCropActive: Boolean = false,
     val isMarkupActive: Boolean = false,
+    val isColorAdjustActive: Boolean = false,
     val isCompareModeActive: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val recentImages: List<ImageData> = emptyList(),
     val isLoadingMoreImages: Boolean = false,
     val hasMoreImages: Boolean = true,
+    val albums: List<ImageAlbum> = emptyList(),
+    val isAlbumsSheetVisible: Boolean = false,
+    val isLoadingAlbums: Boolean = false,
+    val selectedAlbumBucketId: String? = null,
+    val selectedAlbumName: String? = null,
     val favoriteUris: Set<String> = emptySet(),
     val showFavoritesOnly: Boolean = false,
     val sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST,
@@ -67,24 +75,15 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val repository = ImageRepository(application)
     val processingRepository = ImageProcessingRepository(application)
-    private val preferences = application.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
+    private val viewerPreferences = ViewerPreferences(application)
 
     private val _uiState = MutableStateFlow(
         ImageViewerUiState(
-            favoriteUris = preferences.getStringSet(KEY_FAVORITE_URIS, emptySet())?.toSet() ?: emptySet(),
-            sortOrder = preferences.getString(KEY_GALLERY_SORT_ORDER, null).let { savedSort ->
-                GallerySortOrder.entries.firstOrNull { it.name == savedSort } ?: GallerySortOrder.NEWEST_FIRST
-            },
-            slideshowConfig = SlideshowConfig(
-                intervalSeconds = preferences.getInt(KEY_SLIDESHOW_INTERVAL, 3)
-                    .takeIf { it in SlideshowConfig.INTERVAL_CHOICES } ?: 3,
-                shuffle = preferences.getBoolean(KEY_SLIDESHOW_SHUFFLE, false),
-                repeat = preferences.getBoolean(KEY_SLIDESHOW_REPEAT, true)
-            ),
-            themeMode = preferences.getString(KEY_THEME_MODE, null).let { savedMode ->
-                ThemeMode.entries.firstOrNull { it.name == savedMode } ?: ThemeMode.SYSTEM
-            },
-            isDynamicColorEnabled = preferences.getBoolean(KEY_DYNAMIC_COLOR, true)
+            favoriteUris = viewerPreferences.loadFavoriteUris(),
+            sortOrder = viewerPreferences.loadSortOrder(),
+            slideshowConfig = viewerPreferences.loadSlideshowConfig(),
+            themeMode = viewerPreferences.loadThemeMode(),
+            isDynamicColorEnabled = viewerPreferences.loadDynamicColorEnabled()
         )
     )
     val uiState: StateFlow<ImageViewerUiState> = _uiState.asStateFlow()
@@ -94,6 +93,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     private var loadGalleryJob: Job? = null
     private var loadMoreJob: Job? = null
     private var favoritesJob: Job? = null
+    private var albumsJob: Job? = null
     private var nextPageOffset: Int = 0
     private var allGalleryImages: List<ImageData> = emptyList()
     private var favoriteGalleryImages: List<ImageData> = emptyList()
@@ -116,24 +116,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
             try {
                 undoStack.clear()
                 redoStack.clear()
-                _uiState.update {
-                    it.copy(
-                        selectedUri = uri,
-                        originalBitmap = null,
-                        bitmap = null,
-                        metadata = null,
-                        isLoading = true,
-                        rotationDegrees = 0f,
-                        flipHorizontal = false,
-                        flipVertical = false,
-                        isShapeCropActive = false,
-                        isLassoCropActive = false,
-                        isMarkupActive = false,
-                        isCompareModeActive = false,
-                        canUndo = false,
-                        canRedo = false
-                    )
-                }
+                _uiState.update { it.withResetSelection(selectedUri = uri, isLoading = true) }
 
                 val bitmap = repository.loadBitmap(uri)
                 val metadata = repository.extractMetadata(uri)
@@ -169,7 +152,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         val deletedKey = deletedUri.toString()
         val updatedFavorites = _uiState.value.favoriteUris - deletedKey
         if (updatedFavorites.size != _uiState.value.favoriteUris.size) {
-            preferences.edit().putStringSet(KEY_FAVORITE_URIS, HashSet(updatedFavorites)).apply()
+            viewerPreferences.saveFavoriteUris(updatedFavorites)
         }
 
         val allIndex = allGalleryImages.indexOfFirst { it.uri == deletedUri }
@@ -233,25 +216,11 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
             selectImage(nextImage.uri)
         } else {
             _uiState.update {
-                it.copy(
+                it.withResetSelection(selectedUri = null, isLoading = false).copy(
                     favoriteUris = updatedFavorites,
                     showFavoritesOnly = false,
                     recentImages = updatedList,
                     hasMoreImages = galleryHasMoreImages,
-                    selectedUri = null,
-                    originalBitmap = null,
-                    bitmap = null,
-                    metadata = null,
-                    isLoading = false,
-                    rotationDegrees = 0f,
-                    flipHorizontal = false,
-                    flipVertical = false,
-                    isShapeCropActive = false,
-                    isLassoCropActive = false,
-                    isMarkupActive = false,
-                    isCompareModeActive = false,
-                    canUndo = false,
-                    canRedo = false,
                     toastMessage = "Image deleted"
                 )
             }
@@ -316,6 +285,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isMarkupActive = active) }
     }
 
+    fun setColorAdjustActive(active: Boolean) {
+        _uiState.update { it.copy(isColorAdjustActive = active) }
+    }
+
     fun setCompareModeActive(active: Boolean) {
         _uiState.update { it.copy(isCompareModeActive = active) }
     }
@@ -323,10 +296,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     fun applyNewBitmap(newBitmap: Bitmap, message: String = "Image updated") {
         val currentBitmap = _uiState.value.bitmap
         if (currentBitmap != null && currentBitmap != newBitmap) {
-            if (undoStack.size >= MAX_HISTORY_STEPS) {
-                undoStack.removeFirst()
-            }
-            undoStack.addLast(currentBitmap)
+            pushBounded(undoStack, currentBitmap)
             redoStack.clear()
         }
         _uiState.update {
@@ -338,6 +308,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 isShapeCropActive = false,
                 isLassoCropActive = false,
                 isMarkupActive = false,
+                isColorAdjustActive = false,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 toastMessage = message
@@ -346,53 +317,68 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun undo() {
-        val currentBitmap = _uiState.value.bitmap ?: return
-        if (undoStack.isEmpty()) return
+        stepHistory(from = undoStack, to = redoStack, message = "Undone")
+    }
 
-        val previousBitmap = undoStack.removeLast()
-        if (redoStack.size >= MAX_HISTORY_STEPS) {
-            redoStack.removeFirst()
-        }
-        redoStack.addLast(currentBitmap)
+    fun redo() {
+        stepHistory(from = redoStack, to = undoStack, message = "Redone")
+    }
+
+    private fun stepHistory(from: ArrayDeque<Bitmap>, to: ArrayDeque<Bitmap>, message: String) {
+        val currentBitmap = _uiState.value.bitmap ?: return
+        if (from.isEmpty()) return
+
+        val targetBitmap = from.removeLast()
+        pushBounded(to, currentBitmap)
 
         _uiState.update {
             it.copy(
-                bitmap = previousBitmap,
+                bitmap = targetBitmap,
                 rotationDegrees = 0f,
                 flipHorizontal = false,
                 flipVertical = false,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 isCompareModeActive = if (undoStack.isEmpty() && redoStack.isEmpty()) false else it.isCompareModeActive,
-                toastMessage = "Undone"
+                toastMessage = message
             )
         }
     }
 
-    fun redo() {
-        val currentBitmap = _uiState.value.bitmap ?: return
-        if (redoStack.isEmpty()) return
-
-        val nextBitmap = redoStack.removeLast()
-        if (undoStack.size >= MAX_HISTORY_STEPS) {
-            undoStack.removeFirst()
+    private fun pushBounded(stack: ArrayDeque<Bitmap>, bitmap: Bitmap) {
+        if (stack.size >= MAX_HISTORY_STEPS) {
+            stack.removeFirst()
         }
-        undoStack.addLast(currentBitmap)
-
-        _uiState.update {
-            it.copy(
-                bitmap = nextBitmap,
-                rotationDegrees = 0f,
-                flipHorizontal = false,
-                flipVertical = false,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty(),
-                toastMessage = "Redone"
-            )
-        }
+        stack.addLast(bitmap)
     }
 
-    fun saveBitmapToGallery(bitmap: Bitmap) {
+    private fun ImageViewerUiState.withResetSelection(
+        selectedUri: Uri?,
+        isLoading: Boolean
+    ): ImageViewerUiState = copy(
+        selectedUri = selectedUri,
+        originalBitmap = null,
+        bitmap = null,
+        metadata = null,
+        isLoading = isLoading,
+        rotationDegrees = 0f,
+        flipHorizontal = false,
+        flipVertical = false,
+        isShapeCropActive = false,
+        isLassoCropActive = false,
+        isMarkupActive = false,
+        isColorAdjustActive = false,
+        isCompareModeActive = false,
+        canUndo = false,
+        canRedo = false
+    )
+
+    fun saveBitmapToGallery(
+        bitmap: Bitmap,
+        format: ExportImageFormat = ExportImageFormat.JPEG,
+        quality: Int = 95,
+        stripExif: Boolean = true
+    ) {
         val exportState = _uiState.value
         viewModelScope.launch {
             try {
@@ -404,9 +390,16 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 )
                 try {
                     val fileName = "Pingu_${System.currentTimeMillis()}"
-                    val uri = processingRepository.saveBitmapToGallery(exportBitmap, fileName)
+                    val uri = processingRepository.saveBitmapToGallery(
+                        bitmap = exportBitmap,
+                        fileName = fileName,
+                        format = format,
+                        quality = quality,
+                        stripExif = stripExif,
+                        sourceUri = exportState.selectedUri
+                    )
                     if (uri != null) {
-                        _uiState.update { it.copy(toastMessage = "Saved image to Pictures/Pingu") }
+                        _uiState.update { it.copy(toastMessage = "Saved ${format.label} to Pictures/Pingu") }
                         loadRecentImages()
                     } else {
                         _uiState.update { it.copy(toastMessage = "Could not save image") }
@@ -465,12 +458,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setThemeMode(mode: ThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
-        preferences.edit().putString(KEY_THEME_MODE, mode.name).apply()
+        viewerPreferences.saveThemeMode(mode)
     }
 
     fun setDynamicColorEnabled(enabled: Boolean) {
         _uiState.update { it.copy(isDynamicColorEnabled = enabled) }
-        preferences.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
+        viewerPreferences.saveDynamicColorEnabled(enabled)
     }
 
     fun toggleFavorite() {
@@ -483,7 +476,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             currentState.favoriteUris + uriKey
         }
-        preferences.edit().putStringSet(KEY_FAVORITE_URIS, HashSet(updatedFavorites)).apply()
+        viewerPreferences.saveFavoriteUris(updatedFavorites)
 
         if (!wasFavorite) {
             val existingItem = allGalleryImages.firstOrNull { it.uri == uri }
@@ -614,7 +607,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
             return
         }
 
-        preferences.edit().putString(KEY_GALLERY_SORT_ORDER, order.name).apply()
+        viewerPreferences.saveSortOrder(order)
         favoriteGalleryImages = sortGalleryImages(favoriteGalleryImages, order)
 
         _uiState.update {
@@ -655,11 +648,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
             shuffle = shuffle,
             repeat = repeat
         )
-        preferences.edit()
-            .putInt(KEY_SLIDESHOW_INTERVAL, safeInterval)
-            .putBoolean(KEY_SLIDESHOW_SHUFFLE, shuffle)
-            .putBoolean(KEY_SLIDESHOW_REPEAT, repeat)
-            .apply()
+        viewerPreferences.saveSlideshowConfig(config)
 
         _uiState.update {
             it.copy(
@@ -731,6 +720,54 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
+    fun openAlbumsSheet() {
+        _uiState.update { it.copy(isAlbumsSheetVisible = true, isLoadingAlbums = true) }
+        albumsJob?.cancel()
+        albumsJob = viewModelScope.launch {
+            try {
+                val loadedAlbums = repository.getAlbums()
+                _uiState.update {
+                    it.copy(
+                        albums = loadedAlbums,
+                        isLoadingAlbums = false
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                _uiState.update { it.copy(isLoadingAlbums = false) }
+            }
+        }
+    }
+
+    fun closeAlbumsSheet() {
+        _uiState.update { it.copy(isAlbumsSheetVisible = false) }
+    }
+
+    fun selectAlbum(album: ImageAlbum) {
+        favoritesJob?.cancel()
+        _uiState.update {
+            it.copy(
+                selectedAlbumBucketId = album.bucketId,
+                selectedAlbumName = if (album.bucketId == null) null else album.name,
+                showFavoritesOnly = false,
+                isAlbumsSheetVisible = false
+            )
+        }
+        loadRecentImages(reset = true)
+    }
+
+    fun clearAlbumFilter() {
+        if (_uiState.value.selectedAlbumBucketId == null) return
+        _uiState.update {
+            it.copy(
+                selectedAlbumBucketId = null,
+                selectedAlbumName = null
+            )
+        }
+        loadRecentImages(reset = true)
+    }
+
     fun loadRecentImages(reset: Boolean = false) {
         loadGalleryJob?.cancel()
         loadMoreJob?.cancel()
@@ -742,12 +779,16 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         loadGalleryJob = viewModelScope.launch {
             try {
                 val activeSortOrder = _uiState.value.sortOrder
+                val activeBucketId = _uiState.value.selectedAlbumBucketId
                 val firstPage = repository.getImagesPage(
                     limit = PAGE_SIZE,
                     offset = 0,
-                    sortOrder = activeSortOrder
+                    sortOrder = activeSortOrder,
+                    bucketId = activeBucketId
                 )
-                if (_uiState.value.sortOrder != activeSortOrder) return@launch
+                if (_uiState.value.sortOrder != activeSortOrder ||
+                    _uiState.value.selectedAlbumBucketId != activeBucketId
+                ) return@launch
 
                 val merged = if (reset || allGalleryImages.isEmpty()) {
                     firstPage
@@ -796,6 +837,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         if (loadMoreJob?.isActive == true) return
 
         val activeSortOrder = state.sortOrder
+        val activeBucketId = state.selectedAlbumBucketId
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMoreImages = true) }
             try {
@@ -803,9 +845,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 val page = repository.getImagesPage(
                     limit = PAGE_SIZE,
                     offset = offset,
-                    sortOrder = activeSortOrder
+                    sortOrder = activeSortOrder,
+                    bucketId = activeBucketId
                 )
-                if (_uiState.value.sortOrder != activeSortOrder) return@launch
+                if (_uiState.value.sortOrder != activeSortOrder ||
+                    _uiState.value.selectedAlbumBucketId != activeBucketId
+                ) return@launch
 
                 val existingUris = allGalleryImages.mapTo(HashSet(allGalleryImages.size)) { it.uri }
                 val newItems = page.filter { it.uri !in existingUris }
@@ -836,13 +881,5 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     companion object {
         private const val MAX_HISTORY_STEPS = 10
         private const val PAGE_SIZE = 40
-        private const val PREFERENCES_NAME = "pingu_settings"
-        private const val KEY_THEME_MODE = "theme_mode"
-        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
-        private const val KEY_FAVORITE_URIS = "favorite_uris"
-        private const val KEY_GALLERY_SORT_ORDER = "gallery_sort_order"
-        private const val KEY_SLIDESHOW_INTERVAL = "slideshow_interval_seconds"
-        private const val KEY_SLIDESHOW_SHUFFLE = "slideshow_shuffle"
-        private const val KEY_SLIDESHOW_REPEAT = "slideshow_repeat"
     }
 }

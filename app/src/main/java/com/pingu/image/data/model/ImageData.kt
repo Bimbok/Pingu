@@ -36,6 +36,23 @@ data class SlideshowConfig(
     }
 }
 
+data class ImageAlbum(
+    val bucketId: String?,
+    val name: String,
+    val imageCount: Int,
+    val coverUri: Uri?
+)
+
+enum class ExportImageFormat(
+    val label: String,
+    val extension: String,
+    val mimeType: String
+) {
+    JPEG("JPEG", "jpg", "image/jpeg"),
+    PNG("PNG", "png", "image/png"),
+    WEBP("WebP", "webp", "image/webp")
+}
+
 /**
  * Comprehensive EXIF and File Metadata extracted from an image.
  */

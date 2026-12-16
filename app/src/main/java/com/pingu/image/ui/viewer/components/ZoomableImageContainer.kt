@@ -34,7 +34,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -269,17 +268,7 @@ fun ZoomableImageContainer(
                             pivot = center
                         )
                     }) {
-                        drawImage(
-                            image = activeImageBitmap,
-                            dstOffset = IntOffset(
-                                x = bounds.offsetX.toInt(),
-                                y = bounds.offsetY.toInt()
-                            ),
-                            dstSize = IntSize(
-                                width = bounds.drawWidth.toInt(),
-                                height = bounds.drawHeight.toInt()
-                            )
-                        )
+                        drawFittedImage(activeImageBitmap, bounds)
                     }
                 }
             }

@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.model.ImageMetadata
-import java.text.DecimalFormat
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -108,7 +107,7 @@ fun ImageDetailsSheet(
                     SectionHeader(icon = Icons.Default.Description, title = "File Specifications")
 
                     DetailRow("Resolution", "${metadata.width} × ${metadata.height} px")
-                    DetailRow("Megapixels", "${DecimalFormat("#.##").format(metadata.megapixels)} MP")
+                    DetailRow("Megapixels", "${formatTwoDecimals(metadata.megapixels)} MP")
                     DetailRow("Format / MIME", metadata.mimeType)
                     if (metadata.orientation != null) {
                         DetailRow("EXIF Orientation", metadata.orientation)
@@ -208,7 +207,7 @@ private fun copyMetadataToClipboard(context: Context, meta: ImageMetadata) {
         appendLine("--- Image Details ---")
         appendLine("File: ${meta.fileName}")
         appendLine("Size: ${formatByteSize(meta.fileSizeBytes, zeroLabel = "Unknown size")}")
-        appendLine("Resolution: ${meta.width} x ${meta.height} (${DecimalFormat("#.##").format(meta.megapixels)} MP)")
+        appendLine("Resolution: ${meta.width} x ${meta.height} (${formatTwoDecimals(meta.megapixels)} MP)")
         appendLine("Format: ${meta.mimeType}")
         if (meta.dateTaken.isNotEmpty()) appendLine("Date: ${meta.dateTaken}")
         if (!meta.cameraMake.isNullOrEmpty() || !meta.cameraModel.isNullOrEmpty()) {

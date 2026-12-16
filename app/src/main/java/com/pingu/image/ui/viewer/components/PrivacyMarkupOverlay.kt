@@ -82,9 +82,12 @@ fun PrivacyMarkupOverlay(
     var blurredBitmap by remember(bitmap) { mutableStateOf<Bitmap?>(null) }
     var pixelatedBitmap by remember(bitmap) { mutableStateOf<Bitmap?>(null) }
 
-    LaunchedEffect(bitmap) {
-        blurredBitmap = repository.createBlurredBitmap(bitmap)
-        pixelatedBitmap = repository.createPixelatedBitmap(bitmap)
+    LaunchedEffect(bitmap, selectedTool) {
+        if (selectedTool == MarkupTool.BLUR && blurredBitmap == null) {
+            blurredBitmap = repository.createBlurredBitmap(bitmap)
+        } else if (selectedTool == MarkupTool.PIXELATE && pixelatedBitmap == null) {
+            pixelatedBitmap = repository.createPixelatedBitmap(bitmap)
+        }
     }
 
     val blurShader = remember(blurredBitmap) {
@@ -138,23 +141,14 @@ fun PrivacyMarkupOverlay(
                             imageHeight = bitmap.height.toFloat()
                         )
 
-                        fun toNorm(pos: Offset): Offset {
-                            return Offset(
-                                x = ((pos.x - bounds.offsetX) / bounds.drawWidth).coerceIn(0f, 1f),
-                                y = ((pos.y - bounds.offsetY) / bounds.drawHeight).coerceIn(0f, 1f)
-                            )
-                        }
-
-                        if (down.position.x < bounds.offsetX || down.position.x > bounds.offsetX + bounds.drawWidth ||
-                            down.position.y < bounds.offsetY || down.position.y > bounds.offsetY + bounds.drawHeight
-                        ) {
+                        if (!bounds.contains(down.position)) {
                             return@awaitEachGesture
                         }
 
                         down.consume()
                         activePoints.clear()
                         var lastScreenPos = down.position
-                        activePoints.add(toNorm(down.position))
+                        activePoints.add(bounds.toNormalizedImagePoint(down.position))
 
                         while (true) {
                             val event = awaitPointerEvent()
@@ -168,7 +162,7 @@ fun PrivacyMarkupOverlay(
                                 change.position.y - lastScreenPos.y
                             )
                             if (dist >= 3f) {
-                                activePoints.add(toNorm(change.position))
+                                activePoints.add(bounds.toNormalizedImagePoint(change.position))
                                 lastScreenPos = change.position
                             }
                         }
@@ -279,34 +273,20 @@ fun PrivacyMarkupOverlay(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    ToolModeChip(
-                        label = "Blur",
-                        icon = Icons.Default.BlurOn,
-                        selected = selectedTool == MarkupTool.BLUR,
-                        onClick = { selectedTool = MarkupTool.BLUR },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ToolModeChip(
-                        label = "Pixel",
-                        icon = Icons.Default.GridOn,
-                        selected = selectedTool == MarkupTool.PIXELATE,
-                        onClick = { selectedTool = MarkupTool.PIXELATE },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ToolModeChip(
-                        label = "Pen",
-                        icon = Icons.Default.Edit,
-                        selected = selectedTool == MarkupTool.PEN,
-                        onClick = { selectedTool = MarkupTool.PEN },
-                        modifier = Modifier.weight(1f)
-                    )
-                    ToolModeChip(
-                        label = "Mark",
-                        icon = Icons.Default.Brush,
-                        selected = selectedTool == MarkupTool.HIGHLIGHTER,
-                        onClick = { selectedTool = MarkupTool.HIGHLIGHTER },
-                        modifier = Modifier.weight(1f)
-                    )
+                    listOf(
+                        Triple(MarkupTool.BLUR, "Blur", Icons.Default.BlurOn),
+                        Triple(MarkupTool.PIXELATE, "Pixel", Icons.Default.GridOn),
+                        Triple(MarkupTool.PEN, "Pen", Icons.Default.Edit),
+                        Triple(MarkupTool.HIGHLIGHTER, "Mark", Icons.Default.Brush)
+                    ).forEach { (tool, label, icon) ->
+                        ToolModeChip(
+                            label = label,
+                            icon = icon,
+                            selected = selectedTool == tool,
+                            onClick = { selectedTool = tool },
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                 }
 
                 if (selectedTool == MarkupTool.PEN || selectedTool == MarkupTool.HIGHLIGHTER) {

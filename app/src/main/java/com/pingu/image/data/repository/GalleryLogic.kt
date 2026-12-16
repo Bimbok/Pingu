@@ -124,3 +124,58 @@ fun <T> selectNextSlideshowItem(
         shouldStop = false
     )
 }
+
+/**
+ * Builds a 4x5 Android ColorMatrix array applying [saturation], then [contrast] and [brightness].
+ * - [brightness]: -1f..1f (0f = neutral, maps to -100..100 offset in 0..255 channel space)
+ * - [contrast]: 0.2f..2f (1f = neutral, pivoted around 128)
+ * - [saturation]: 0f..2f (1f = neutral)
+ */
+fun buildColorAdjustMatrix(
+    brightness: Float,
+    contrast: Float,
+    saturation: Float
+): FloatArray {
+    val invSat = 1f - saturation
+    val rWeight = 0.213f * invSat
+    val gWeight = 0.715f * invSat
+    val bWeight = 0.072f * invSat
+
+    val translate = 128f * (1f - contrast) + (brightness * 100f)
+
+    return floatArrayOf(
+        contrast * (rWeight + saturation), contrast * gWeight, contrast * bWeight, 0f, translate,
+        contrast * rWeight, contrast * (gWeight + saturation), contrast * bWeight, 0f, translate,
+        contrast * rWeight, contrast * gWeight, contrast * (bWeight + saturation), 0f, translate,
+        0f, 0f, 0f, 1f, 0f
+    )
+}
+
+/**
+ * Computes clamped exact export dimensions, preserving aspect ratio when [lockAspect] is enabled.
+ */
+fun calculateResizedDimensions(
+    srcWidth: Int,
+    srcHeight: Int,
+    desiredWidth: Int,
+    desiredHeight: Int,
+    lockAspect: Boolean,
+    widthChanged: Boolean,
+    maxDimension: Int = 8192
+): Pair<Int, Int> {
+    if (srcWidth <= 0 || srcHeight <= 0) return 1 to 1
+    if (!lockAspect) {
+        return desiredWidth.coerceIn(1, maxDimension) to desiredHeight.coerceIn(1, maxDimension)
+    }
+    val aspect = srcWidth.toFloat() / srcHeight.toFloat()
+    return if (widthChanged) {
+        val w = desiredWidth.coerceIn(1, maxDimension)
+        val h = (w / aspect).toInt().coerceIn(1, maxDimension)
+        w to h
+    } else {
+        val h = desiredHeight.coerceIn(1, maxDimension)
+        val w = (h * aspect).toInt().coerceIn(1, maxDimension)
+        w to h
+    }
+}
+

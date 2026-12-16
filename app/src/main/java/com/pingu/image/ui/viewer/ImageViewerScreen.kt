@@ -1,19 +1,13 @@
 package com.pingu.image.ui.viewer
 
 import android.Manifest
-import android.app.Activity
-import android.app.RecoverableSecurityException
-import android.content.ClipData
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
@@ -50,6 +44,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pingu.image.ui.viewer.components.AlbumsSheet
+import com.pingu.image.ui.viewer.components.ColorAdjustOverlay
 import com.pingu.image.ui.viewer.components.CompareControlBar
 import com.pingu.image.ui.viewer.components.GallerySortDialog
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
@@ -79,7 +75,6 @@ fun ImageViewerScreen(
 
     var isLongPressComparing by remember { mutableStateOf(false) }
     var isHoldCompareButtonPressed by remember { mutableStateOf(false) }
-    var pendingDeleteUri by remember { mutableStateOf<Uri?>(null) }
     var isPreparingImageAction by remember { mutableStateOf(false) }
     val imageActionScope = rememberCoroutineScope()
 
@@ -137,69 +132,10 @@ fun ImageViewerScreen(
         )
     }
 
-    val deleteLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val uriToDelete = pendingDeleteUri
-        pendingDeleteUri = null
-        if (result.resultCode == Activity.RESULT_OK && uriToDelete != null) {
-            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-                try {
-                    val deletedRows = context.contentResolver.delete(uriToDelete, null, null)
-                    if (deletedRows > 0) {
-                        viewModel.onImageDeleted(uriToDelete)
-                    } else {
-                        Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (_: Throwable) {
-                    Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                viewModel.onImageDeleted(uriToDelete)
-            }
-        }
-    }
-
-    val requestDeleteImage: (Uri) -> Unit = { uri ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val pendingIntent = MediaStore.createDeleteRequest(
-                    context.contentResolver,
-                    listOf(uri)
-                )
-                pendingDeleteUri = uri
-                deleteLauncher.launch(
-                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                )
-            } catch (_: Throwable) {
-                Toast.makeText(context, "Cannot delete this image", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            try {
-                val deletedRows = context.contentResolver.delete(uri, null, null)
-                if (deletedRows > 0) {
-                    viewModel.onImageDeleted(uri)
-                } else {
-                    Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                }
-            } catch (securityException: SecurityException) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    securityException is RecoverableSecurityException
-                ) {
-                    pendingDeleteUri = uri
-                    deleteLauncher.launch(
-                        IntentSenderRequest.Builder(
-                            securityException.userAction.actionIntent.intentSender
-                        ).build()
-                    )
-                } else {
-                    Toast.makeText(context, "Permission denied to delete image", Toast.LENGTH_SHORT).show()
-                }
-            } catch (_: Throwable) {
-                Toast.makeText(context, "Cannot delete this image", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    val requestDeleteImage = rememberImageDeleteRequester(
+        context = context,
+        onDeleted = viewModel::onImageDeleted
+    )
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -222,8 +158,9 @@ fun ImageViewerScreen(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val albumsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditOverlayActive =
-        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive
+        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive || uiState.isColorAdjustActive
     val isShowingOriginal =
         (isLongPressComparing || isHoldCompareButtonPressed) && uiState.canUndo && uiState.originalBitmap != null
 
@@ -262,6 +199,17 @@ fun ImageViewerScreen(
                         .padding(top = 68.dp)
                         .clickable { viewModel.stopSlideshow() }
                 )
+            } else if (uiState.selectedAlbumName != null && uiState.isHudVisible && !isEditOverlayActive) {
+                OverlayBannerPill(
+                    text = "${uiState.selectedAlbumName} • Tap for all",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp)
+                        .clickable { viewModel.clearAlbumFilter() }
+                )
             }
 
             ViewerTopBar(
@@ -272,6 +220,8 @@ fun ImageViewerScreen(
                 onFavoriteToggle = { viewModel.toggleFavorite() },
                 showFavoritesOnly = uiState.showFavoritesOnly,
                 onFavoritesOnlyToggle = { viewModel.toggleFavoritesOnly() },
+                isAlbumFiltered = uiState.selectedAlbumBucketId != null,
+                onAlbumsClick = { viewModel.openAlbumsSheet() },
                 onSortClick = { viewModel.setSortDialogVisible(true) },
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
@@ -338,6 +288,7 @@ fun ImageViewerScreen(
                     onShapeCropClick = { viewModel.setShapeCropActive(true) },
                     onLassoCropClick = { viewModel.setLassoCropActive(true) },
                     onMarkupClick = { viewModel.setMarkupActive(true) },
+                    onAdjustClick = { viewModel.setColorAdjustActive(true) },
                     onUndoClick = { viewModel.undo() },
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
@@ -361,13 +312,30 @@ fun ImageViewerScreen(
                     bitmap = uiState.bitmap,
                     repository = viewModel.processingRepository,
                     originalSizeBytes = uiState.metadata?.fileSizeBytes ?: 0L,
-                    onApplyCompressed = { newBmp, _ ->
-                        viewModel.applyNewBitmap(newBmp, "Compressed Image Applied")
+                    onApplyCompressed = { newBmp ->
+                        viewModel.applyNewBitmap(newBmp, "Export Resize Applied")
                     },
-                    onSaveToGallery = { newBmp, _ ->
-                        viewModel.saveBitmapToGallery(newBmp)
+                    onSaveToGallery = { newBmp, format, quality, stripExif ->
+                        viewModel.saveBitmapToGallery(
+                            bitmap = newBmp,
+                            format = format,
+                            quality = quality,
+                            stripExif = stripExif
+                        )
                     },
                     onDismissRequest = { viewModel.setCompressDialogVisible(false) }
+                )
+            }
+
+            if (uiState.isAlbumsSheetVisible) {
+                AlbumsSheet(
+                    sheetState = albumsSheetState,
+                    albums = uiState.albums,
+                    isLoading = uiState.isLoadingAlbums,
+                    selectedBucketId = uiState.selectedAlbumBucketId,
+                    loadThumbnail = viewModel::loadThumbnail,
+                    onAlbumSelected = { viewModel.selectAlbum(it) },
+                    onDismissRequest = { viewModel.closeAlbumsSheet() }
                 )
             }
 
@@ -448,6 +416,14 @@ private fun ViewerCanvasContent(
                 onCancel = { viewModel.setMarkupActive(false) }
             )
         }
+        uiState.isColorAdjustActive && activeBitmap != null -> {
+            ColorAdjustOverlay(
+                bitmap = activeBitmap,
+                repository = viewModel.processingRepository,
+                onAdjustApplied = { viewModel.applyNewBitmap(it, "Adjustments Applied") },
+                onCancel = { viewModel.setColorAdjustActive(false) }
+            )
+        }
         else -> {
             val pagerUris = remember(uiState.recentImages, uiState.selectedUri) {
                 val recents = uiState.recentImages.map { it.uri }
@@ -472,7 +448,7 @@ private fun ViewerCanvasContent(
                     onComparingChange = onComparingChange
                 )
             } else {
-                key(uiState.sortOrder, uiState.showFavoritesOnly) {
+                key(uiState.sortOrder, uiState.showFavoritesOnly, uiState.selectedAlbumBucketId) {
                     val pagerState = rememberPagerState(
                         initialPage = pagerUris.indexOf(uiState.selectedUri).coerceAtLeast(0),
                         pageCount = { pagerUris.size }
@@ -537,7 +513,9 @@ private fun ViewerCanvasContent(
                         val pageUri = pagerUris[page]
                         val isSelectedPage = pageUri == uiState.selectedUri
                         val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = pageUri) {
-                            value = viewModel.loadPreviewBitmap(pageUri)
+                            if (!isSelectedPage || uiState.bitmap == null) {
+                                value = viewModel.loadPreviewBitmap(pageUri)
+                            }
                         }
 
                         val pageBitmap = if (isSelectedPage) {
@@ -577,34 +555,5 @@ private fun ViewerCanvasContent(
                 }
             }
         }
-    }
-}
-
-private fun launchImageAction(
-    context: Context,
-    uri: Uri,
-    mimeType: String,
-    action: String,
-    chooserTitle: String,
-    errorMessage: String
-) {
-    try {
-        val intent = Intent(action).apply {
-            if (action == Intent.ACTION_SEND) {
-                type = mimeType
-                putExtra(Intent.EXTRA_STREAM, uri)
-            } else {
-                setDataAndType(uri, mimeType)
-                putExtra("mimeType", mimeType)
-            }
-            clipData = ClipData.newRawUri("image", uri)
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        val chooser = Intent.createChooser(intent, chooserTitle).apply {
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(chooser)
-    } catch (_: Throwable) {
-        Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
     }
 }
