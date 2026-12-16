@@ -20,6 +20,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -55,6 +56,24 @@ fun calculateImageFitBounds(
         offsetY = (containerHeight - drawHeight) / 2f
     )
 }
+
+fun ImageFitBounds.contains(point: Offset): Boolean =
+    drawWidth > 0f && drawHeight > 0f &&
+        point.x in offsetX..(offsetX + drawWidth) &&
+        point.y in offsetY..(offsetY + drawHeight)
+
+fun ImageFitBounds.toNormalizedImagePoint(point: Offset): Offset {
+    if (drawWidth <= 0f || drawHeight <= 0f) return Offset.Zero
+    return Offset(
+        x = ((point.x - offsetX) / drawWidth).coerceIn(0f, 1f),
+        y = ((point.y - offsetY) / drawHeight).coerceIn(0f, 1f)
+    )
+}
+
+fun ImageFitBounds.toCanvasPoint(point: Offset): Offset = Offset(
+    x = offsetX + point.x * drawWidth,
+    y = offsetY + point.y * drawHeight
+)
 
 fun formatByteSize(bytes: Long, zeroLabel: String = "0 KB"): String {
     if (bytes <= 0L) return zeroLabel
