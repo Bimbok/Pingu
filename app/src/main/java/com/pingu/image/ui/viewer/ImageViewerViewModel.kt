@@ -7,10 +7,14 @@ import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.pingu.image.data.model.ExportedImage
+import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
+import com.pingu.image.data.model.SlideshowConfig
 import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
+import com.pingu.image.data.repository.selectNextSlideshowItem
+import com.pingu.image.data.repository.sortGalleryImages
 import com.pingu.image.ui.viewer.components.ThemeMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -44,11 +48,20 @@ data class ImageViewerUiState(
     val recentImages: List<ImageData> = emptyList(),
     val isLoadingMoreImages: Boolean = false,
     val hasMoreImages: Boolean = true,
+    val favoriteUris: Set<String> = emptySet(),
+    val showFavoritesOnly: Boolean = false,
+    val sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST,
+    val isSortDialogVisible: Boolean = false,
     val isSlideshowActive: Boolean = false,
+    val isSlideshowDialogVisible: Boolean = false,
+    val slideshowConfig: SlideshowConfig = SlideshowConfig(),
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val isDynamicColorEnabled: Boolean = true,
     val toastMessage: String? = null
-)
+) {
+    val isCurrentImageFavorite: Boolean
+        get() = selectedUri != null && selectedUri.toString() in favoriteUris
+}
 
 class ImageViewerViewModel(application: Application) : AndroidViewModel(application) {
 
@@ -58,6 +71,16 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val _uiState = MutableStateFlow(
         ImageViewerUiState(
+            favoriteUris = preferences.getStringSet(KEY_FAVORITE_URIS, emptySet())?.toSet() ?: emptySet(),
+            sortOrder = preferences.getString(KEY_GALLERY_SORT_ORDER, null).let { savedSort ->
+                GallerySortOrder.entries.firstOrNull { it.name == savedSort } ?: GallerySortOrder.NEWEST_FIRST
+            },
+            slideshowConfig = SlideshowConfig(
+                intervalSeconds = preferences.getInt(KEY_SLIDESHOW_INTERVAL, 3)
+                    .takeIf { it in SlideshowConfig.INTERVAL_CHOICES } ?: 3,
+                shuffle = preferences.getBoolean(KEY_SLIDESHOW_SHUFFLE, false),
+                repeat = preferences.getBoolean(KEY_SLIDESHOW_REPEAT, true)
+            ),
             themeMode = preferences.getString(KEY_THEME_MODE, null).let { savedMode ->
                 ThemeMode.entries.firstOrNull { it.name == savedMode } ?: ThemeMode.SYSTEM
             },
@@ -68,8 +91,13 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     private var slideshowJob: Job? = null
     private var selectImageJob: Job? = null
+    private var loadGalleryJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var favoritesJob: Job? = null
     private var nextPageOffset: Int = 0
+    private var allGalleryImages: List<ImageData> = emptyList()
+    private var favoriteGalleryImages: List<ImageData> = emptyList()
+    private var galleryHasMoreImages: Boolean = true
     private val undoStack = ArrayDeque<Bitmap>()
     private val redoStack = ArrayDeque<Bitmap>()
 
@@ -138,12 +166,26 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun onImageDeleted(deletedUri: Uri) {
         repository.evictThumbnail(deletedUri)
-        val currentList = _uiState.value.recentImages
-        val deletedIndex = currentList.indexOfFirst { it.uri == deletedUri }
-        if (deletedIndex >= 0) {
+        val deletedKey = deletedUri.toString()
+        val updatedFavorites = _uiState.value.favoriteUris - deletedKey
+        if (updatedFavorites.size != _uiState.value.favoriteUris.size) {
+            preferences.edit().putStringSet(KEY_FAVORITE_URIS, HashSet(updatedFavorites)).apply()
+        }
+
+        val allIndex = allGalleryImages.indexOfFirst { it.uri == deletedUri }
+        if (allIndex >= 0) {
             nextPageOffset = (nextPageOffset - 1).coerceAtLeast(0)
         }
-        val updatedList = currentList.filterNot { it.uri == deletedUri }
+        allGalleryImages = allGalleryImages.filterNot { it.uri == deletedUri }
+        favoriteGalleryImages = favoriteGalleryImages.filterNot { it.uri == deletedUri }
+
+        val wasFavoritesOnly = _uiState.value.showFavoritesOnly
+        val exitFavoritesOnly = wasFavoritesOnly && favoriteGalleryImages.isEmpty()
+        val activeShowFavoritesOnly = wasFavoritesOnly && !exitFavoritesOnly
+
+        val currentList = _uiState.value.recentImages
+        val deletedIndex = currentList.indexOfFirst { it.uri == deletedUri }
+        val updatedList = if (activeShowFavoritesOnly) favoriteGalleryImages else allGalleryImages
         val wasSelected = _uiState.value.selectedUri == deletedUri
 
         if (updatedList.isEmpty()) {
@@ -153,7 +195,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         if (!wasSelected) {
             _uiState.update {
                 it.copy(
+                    favoriteUris = updatedFavorites,
+                    showFavoritesOnly = activeShowFavoritesOnly,
                     recentImages = updatedList,
+                    hasMoreImages = if (activeShowFavoritesOnly) false else galleryHasMoreImages,
                     toastMessage = "Image deleted"
                 )
             }
@@ -178,7 +223,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         if (nextImage != null) {
             _uiState.update {
                 it.copy(
+                    favoriteUris = updatedFavorites,
+                    showFavoritesOnly = activeShowFavoritesOnly,
                     recentImages = updatedList,
+                    hasMoreImages = if (activeShowFavoritesOnly) false else galleryHasMoreImages,
                     toastMessage = "Image deleted"
                 )
             }
@@ -186,7 +234,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         } else {
             _uiState.update {
                 it.copy(
+                    favoriteUris = updatedFavorites,
+                    showFavoritesOnly = false,
                     recentImages = updatedList,
+                    hasMoreImages = galleryHasMoreImages,
                     selectedUri = null,
                     originalBitmap = null,
                     bitmap = null,
@@ -422,70 +473,317 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         preferences.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
     }
 
-    fun toggleSlideshow() {
-        val currentState = _uiState.value.isSlideshowActive
-        if (currentState) {
-            stopSlideshow()
+    fun toggleFavorite() {
+        val currentState = _uiState.value
+        val uri = currentState.selectedUri ?: return
+        val uriKey = uri.toString()
+        val wasFavorite = uriKey in currentState.favoriteUris
+        val updatedFavorites = if (wasFavorite) {
+            currentState.favoriteUris - uriKey
         } else {
-            startSlideshow()
+            currentState.favoriteUris + uriKey
+        }
+        preferences.edit().putStringSet(KEY_FAVORITE_URIS, HashSet(updatedFavorites)).apply()
+
+        if (!wasFavorite) {
+            val existingItem = allGalleryImages.firstOrNull { it.uri == uri }
+            if (existingItem != null && favoriteGalleryImages.none { it.uri == uri }) {
+                favoriteGalleryImages = sortGalleryImages(
+                    favoriteGalleryImages + existingItem,
+                    currentState.sortOrder
+                )
+            }
+            _uiState.update {
+                it.copy(
+                    favoriteUris = updatedFavorites,
+                    toastMessage = "Added to favorites"
+                )
+            }
+            return
+        }
+
+        val removedIndex = favoriteGalleryImages.indexOfFirst { it.uri == uri }
+        favoriteGalleryImages = favoriteGalleryImages.filterNot { it.uri == uri }
+
+        if (!currentState.showFavoritesOnly) {
+            _uiState.update {
+                it.copy(
+                    favoriteUris = updatedFavorites,
+                    toastMessage = "Removed from favorites"
+                )
+            }
+            return
+        }
+
+        if (favoriteGalleryImages.isEmpty()) {
+            _uiState.update {
+                it.copy(
+                    favoriteUris = updatedFavorites,
+                    showFavoritesOnly = false,
+                    recentImages = allGalleryImages,
+                    hasMoreImages = galleryHasMoreImages,
+                    toastMessage = "No favorites remaining — showing all images"
+                )
+            }
+            if (allGalleryImages.isEmpty()) {
+                loadRecentImages()
+            }
+        } else {
+            val nextIndex = if (removedIndex >= 0) {
+                removedIndex.coerceAtMost(favoriteGalleryImages.lastIndex)
+            } else {
+                0
+            }
+            _uiState.update {
+                it.copy(
+                    favoriteUris = updatedFavorites,
+                    recentImages = favoriteGalleryImages,
+                    hasMoreImages = false,
+                    toastMessage = "Removed from favorites"
+                )
+            }
+            selectImage(favoriteGalleryImages[nextIndex].uri)
         }
     }
 
-    private fun startSlideshow() {
-        slideshowJob?.cancel()
-        _uiState.update { it.copy(isSlideshowActive = true, isHudVisible = false) }
+    fun toggleFavoritesOnly() {
+        val currentState = _uiState.value
+        if (currentState.showFavoritesOnly) {
+            favoritesJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    showFavoritesOnly = false,
+                    recentImages = allGalleryImages,
+                    hasMoreImages = galleryHasMoreImages,
+                    isLoadingMoreImages = false
+                )
+            }
+            if (allGalleryImages.isEmpty()) {
+                loadRecentImages()
+            }
+            return
+        }
 
-        slideshowJob = viewModelScope.launch {
-            while (_uiState.value.isSlideshowActive) {
-                delay(3000)
-                val list = _uiState.value.recentImages
-                if (list.isEmpty()) {
-                    stopSlideshow()
-                    break
+        if (currentState.favoriteUris.isEmpty()) {
+            _uiState.update { it.copy(toastMessage = "No favorite images yet") }
+            return
+        }
+
+        favoritesJob?.cancel()
+        favoritesJob = viewModelScope.launch {
+            val resolved = repository.getImagesByUris(
+                uriStrings = _uiState.value.favoriteUris,
+                sortOrder = _uiState.value.sortOrder
+            )
+            if (resolved.isEmpty()) {
+                favoriteGalleryImages = emptyList()
+                _uiState.update {
+                    it.copy(
+                        showFavoritesOnly = false,
+                        toastMessage = "No favorite images found"
+                    )
                 }
-                val currentIndex = list.indexOfFirst { it.uri == _uiState.value.selectedUri }
-                    .let { if (it == -1) 0 else it }
-                val nextIndex = (currentIndex + 1) % list.size
-                if (nextIndex >= list.size - 5) {
-                    loadMoreImages()
-                }
-                selectImage(list[nextIndex].uri)
+                return@launch
+            }
+
+            favoriteGalleryImages = resolved
+            val resolvedKeys = resolved.mapTo(HashSet(resolved.size)) { it.uri.toString() }
+            val currentUri = _uiState.value.selectedUri
+            _uiState.update {
+                it.copy(
+                    showFavoritesOnly = true,
+                    recentImages = resolved,
+                    hasMoreImages = false,
+                    isLoadingMoreImages = false
+                )
+            }
+            if (currentUri == null || currentUri.toString() !in resolvedKeys) {
+                selectImage(resolved.first().uri)
             }
         }
     }
 
-    private fun stopSlideshow() {
-        slideshowJob?.cancel()
-        slideshowJob = null
-        _uiState.update { it.copy(isSlideshowActive = false, isHudVisible = true) }
+    fun setSortDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(isSortDialogVisible = visible) }
     }
 
-    fun loadRecentImages() {
-        loadMoreJob?.cancel()
-        viewModelScope.launch {
-            try {
-                val firstPage = repository.getImagesPage(limit = PAGE_SIZE, offset = 0)
-                _uiState.update { current ->
-                    val merged = if (current.recentImages.isEmpty()) {
-                        firstPage
-                    } else {
-                        (firstPage + current.recentImages).distinctBy { it.uri }
+    fun setSortOrder(order: GallerySortOrder) {
+        val current = _uiState.value
+        if (order == current.sortOrder) {
+            _uiState.update { it.copy(isSortDialogVisible = false) }
+            return
+        }
+
+        preferences.edit().putString(KEY_GALLERY_SORT_ORDER, order.name).apply()
+        favoriteGalleryImages = sortGalleryImages(favoriteGalleryImages, order)
+
+        _uiState.update {
+            it.copy(
+                sortOrder = order,
+                isSortDialogVisible = false,
+                recentImages = if (it.showFavoritesOnly) favoriteGalleryImages else it.recentImages,
+                hasMoreImages = if (it.showFavoritesOnly) false else it.hasMoreImages
+            )
+        }
+        if (current.showFavoritesOnly && favoriteGalleryImages.isNotEmpty()) {
+            selectImage(favoriteGalleryImages.first().uri)
+        }
+        loadRecentImages(reset = true)
+    }
+
+    fun setSlideshowDialogVisible(visible: Boolean) {
+        _uiState.update { it.copy(isSlideshowDialogVisible = visible) }
+    }
+
+    fun toggleSlideshow() {
+        val currentState = _uiState.value
+        if (currentState.isSlideshowActive) {
+            stopSlideshow()
+        } else {
+            _uiState.update { it.copy(isSlideshowDialogVisible = true) }
+        }
+    }
+
+    fun startSlideshowWithConfig(
+        intervalSeconds: Int,
+        shuffle: Boolean,
+        repeat: Boolean
+    ) {
+        val safeInterval = intervalSeconds.takeIf { it in SlideshowConfig.INTERVAL_CHOICES } ?: 3
+        val config = SlideshowConfig(
+            intervalSeconds = safeInterval,
+            shuffle = shuffle,
+            repeat = repeat
+        )
+        preferences.edit()
+            .putInt(KEY_SLIDESHOW_INTERVAL, safeInterval)
+            .putBoolean(KEY_SLIDESHOW_SHUFFLE, shuffle)
+            .putBoolean(KEY_SLIDESHOW_REPEAT, repeat)
+            .apply()
+
+        _uiState.update {
+            it.copy(
+                slideshowConfig = config,
+                isSlideshowDialogVisible = false
+            )
+        }
+        startSlideshow()
+    }
+
+    private fun startSlideshow() {
+        if (_uiState.value.recentImages.isEmpty()) {
+            _uiState.update { it.copy(toastMessage = "No images to play in slideshow") }
+            return
+        }
+
+        slideshowJob?.cancel()
+        _uiState.update { it.copy(isSlideshowActive = true, isHudVisible = false) }
+
+        slideshowJob = viewModelScope.launch {
+            var visitedUris = emptySet<Uri>()
+            while (_uiState.value.isSlideshowActive) {
+                val intervalMs = _uiState.value.slideshowConfig.intervalSeconds * 1000L
+                delay(intervalMs)
+
+                val state = _uiState.value
+                val list = state.recentImages
+                if (list.isEmpty()) {
+                    stopSlideshow()
+                    break
+                }
+
+                val config = state.slideshowConfig
+                val currentIndex = list.indexOfFirst { it.uri == state.selectedUri }
+                if (!state.showFavoritesOnly && state.hasMoreImages) {
+                    val nearSequentialEnd = !config.shuffle && currentIndex >= list.size - 5
+                    val nearShuffleEnd = config.shuffle && (list.size - visitedUris.size) <= 5
+                    if (nearSequentialEnd || nearShuffleEnd) {
+                        loadMoreImages()
                     }
-                    nextPageOffset = maxOf(firstPage.size, merged.size)
-                    current.copy(
-                        recentImages = merged,
-                        isLoadingMoreImages = false,
-                        hasMoreImages = if (current.recentImages.isEmpty()) {
-                            firstPage.size >= PAGE_SIZE
-                        } else {
-                            current.hasMoreImages || firstPage.size >= PAGE_SIZE
-                        }
+                }
+
+                val step = selectNextSlideshowItem(
+                    items = list.map { it.uri },
+                    currentItem = state.selectedUri,
+                    visitedItems = visitedUris,
+                    shuffle = config.shuffle,
+                    repeat = config.repeat
+                )
+                if (step.shouldStop || step.nextItem == null) {
+                    stopSlideshow(toastMessage = "Slideshow finished")
+                    break
+                }
+                visitedUris = step.updatedVisited
+                selectImage(step.nextItem)
+            }
+        }
+    }
+
+    fun stopSlideshow(toastMessage: String? = null) {
+        slideshowJob?.cancel()
+        slideshowJob = null
+        _uiState.update {
+            it.copy(
+                isSlideshowActive = false,
+                isHudVisible = true,
+                toastMessage = toastMessage ?: it.toastMessage
+            )
+        }
+    }
+
+    fun loadRecentImages(reset: Boolean = false) {
+        loadGalleryJob?.cancel()
+        loadMoreJob?.cancel()
+        if (reset) {
+            nextPageOffset = 0
+            allGalleryImages = emptyList()
+            galleryHasMoreImages = true
+        }
+        loadGalleryJob = viewModelScope.launch {
+            try {
+                val activeSortOrder = _uiState.value.sortOrder
+                val firstPage = repository.getImagesPage(
+                    limit = PAGE_SIZE,
+                    offset = 0,
+                    sortOrder = activeSortOrder
+                )
+                if (_uiState.value.sortOrder != activeSortOrder) return@launch
+
+                val merged = if (reset || allGalleryImages.isEmpty()) {
+                    firstPage
+                } else {
+                    sortGalleryImages(
+                        (firstPage + allGalleryImages).distinctBy { it.uri },
+                        activeSortOrder
                     )
                 }
-                // Auto select first image if none selected
-                if (_uiState.value.selectedUri == null && firstPage.isNotEmpty()) {
+                allGalleryImages = merged
+                nextPageOffset = maxOf(firstPage.size, merged.size)
+                galleryHasMoreImages = if (reset) {
+                    firstPage.size >= PAGE_SIZE
+                } else {
+                    galleryHasMoreImages || firstPage.size >= PAGE_SIZE
+                }
+
+                _uiState.update { current ->
+                    if (current.showFavoritesOnly) {
+                        current
+                    } else {
+                        current.copy(
+                            recentImages = allGalleryImages,
+                            isLoadingMoreImages = false,
+                            hasMoreImages = galleryHasMoreImages
+                        )
+                    }
+                }
+                if ((reset || _uiState.value.selectedUri == null) &&
+                    !_uiState.value.showFavoritesOnly &&
+                    firstPage.isNotEmpty()
+                ) {
                     selectImage(firstPage.first().uri)
                 }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Throwable) {
                 e.printStackTrace()
             }
@@ -494,23 +792,37 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun loadMoreImages() {
         val state = _uiState.value
-        if (nextPageOffset == 0 || state.isLoadingMoreImages || !state.hasMoreImages) return
+        if (state.showFavoritesOnly || nextPageOffset == 0 || state.isLoadingMoreImages || !galleryHasMoreImages) return
         if (loadMoreJob?.isActive == true) return
 
+        val activeSortOrder = state.sortOrder
         loadMoreJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoadingMoreImages = true) }
             try {
                 val offset = nextPageOffset
-                val page = repository.getImagesPage(limit = PAGE_SIZE, offset = offset)
+                val page = repository.getImagesPage(
+                    limit = PAGE_SIZE,
+                    offset = offset,
+                    sortOrder = activeSortOrder
+                )
+                if (_uiState.value.sortOrder != activeSortOrder) return@launch
+
+                val existingUris = allGalleryImages.mapTo(HashSet(allGalleryImages.size)) { it.uri }
+                val newItems = page.filter { it.uri !in existingUris }
+                allGalleryImages = allGalleryImages + newItems
+                nextPageOffset = offset + page.size
+                galleryHasMoreImages = page.size >= PAGE_SIZE
+
                 _uiState.update { current ->
-                    val existingUris = current.recentImages.mapTo(HashSet(current.recentImages.size)) { it.uri }
-                    val newItems = page.filter { it.uri !in existingUris }
-                    nextPageOffset = offset + page.size
-                    current.copy(
-                        recentImages = current.recentImages + newItems,
-                        isLoadingMoreImages = false,
-                        hasMoreImages = page.size >= PAGE_SIZE
-                    )
+                    if (current.showFavoritesOnly) {
+                        current.copy(isLoadingMoreImages = false)
+                    } else {
+                        current.copy(
+                            recentImages = allGalleryImages,
+                            isLoadingMoreImages = false,
+                            hasMoreImages = galleryHasMoreImages
+                        )
+                    }
                 }
             } catch (e: CancellationException) {
                 throw e
@@ -527,5 +839,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         private const val PREFERENCES_NAME = "pingu_settings"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_DYNAMIC_COLOR = "dynamic_color"
+        private const val KEY_FAVORITE_URIS = "favorite_uris"
+        private const val KEY_GALLERY_SORT_ORDER = "gallery_sort_order"
+        private const val KEY_SLIDESHOW_INTERVAL = "slideshow_interval_seconds"
+        private const val KEY_SLIDESHOW_SHUFFLE = "slideshow_shuffle"
+        private const val KEY_SLIDESHOW_REPEAT = "slideshow_repeat"
     }
 }

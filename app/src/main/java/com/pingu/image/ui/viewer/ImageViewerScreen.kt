@@ -16,6 +16,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -34,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -49,12 +51,14 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pingu.image.ui.viewer.components.CompareControlBar
+import com.pingu.image.ui.viewer.components.GallerySortDialog
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
 import com.pingu.image.ui.viewer.components.LassoCropOverlay
 import com.pingu.image.ui.viewer.components.OverlayBannerPill
 import com.pingu.image.ui.viewer.components.PrivacyMarkupOverlay
 import com.pingu.image.ui.viewer.components.ShapeCropOverlay
+import com.pingu.image.ui.viewer.components.SlideshowSettingsDialog
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
 import com.pingu.image.ui.viewer.components.ThumbnailStrip
 import com.pingu.image.ui.viewer.components.ToolsMenuSheet
@@ -247,11 +251,28 @@ fun ImageViewerScreen(
                         .statusBarsPadding()
                         .padding(top = 68.dp)
                 )
+            } else if (uiState.isSlideshowActive && uiState.isHudVisible && !isEditOverlayActive) {
+                OverlayBannerPill(
+                    text = "Slideshow • ${uiState.slideshowConfig.intervalSeconds}s • Tap to stop",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp)
+                        .clickable { viewModel.stopSlideshow() }
+                )
             }
 
             ViewerTopBar(
                 visible = uiState.isHudVisible && !isEditOverlayActive,
                 title = uiState.metadata?.fileName ?: "",
+                isFavorite = uiState.isCurrentImageFavorite,
+                canFavorite = uiState.selectedUri != null,
+                onFavoriteToggle = { viewModel.toggleFavorite() },
+                showFavoritesOnly = uiState.showFavoritesOnly,
+                onFavoritesOnlyToggle = { viewModel.toggleFavoritesOnly() },
+                onSortClick = { viewModel.setSortDialogVisible(true) },
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
                 isSlideshowActive = uiState.isSlideshowActive,
@@ -290,6 +311,7 @@ fun ImageViewerScreen(
                     visible = uiState.isHudVisible && !isEditOverlayActive,
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
+                    favoriteUris = uiState.favoriteUris,
                     isLoadingMore = uiState.isLoadingMoreImages,
                     hasMoreImages = uiState.hasMoreImages,
                     loadThumbnail = viewModel::loadThumbnail,
@@ -367,6 +389,24 @@ fun ImageViewerScreen(
                 )
             }
 
+            if (uiState.isSlideshowDialogVisible) {
+                SlideshowSettingsDialog(
+                    initialConfig = uiState.slideshowConfig,
+                    onStartSlideshow = { intervalSeconds, shuffle, repeat ->
+                        viewModel.startSlideshowWithConfig(intervalSeconds, shuffle, repeat)
+                    },
+                    onDismissRequest = { viewModel.setSlideshowDialogVisible(false) }
+                )
+            }
+
+            if (uiState.isSortDialogVisible) {
+                GallerySortDialog(
+                    currentSortOrder = uiState.sortOrder,
+                    onSortOrderSelected = { viewModel.setSortOrder(it) },
+                    onDismissRequest = { viewModel.setSortDialogVisible(false) }
+                )
+            }
+
             if (isPreparingImageAction) {
                 CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
@@ -432,106 +472,108 @@ private fun ViewerCanvasContent(
                     onComparingChange = onComparingChange
                 )
             } else {
-                val pagerState = rememberPagerState(
-                    initialPage = pagerUris.indexOf(uiState.selectedUri).coerceAtLeast(0),
-                    pageCount = { pagerUris.size }
-                )
-                var zoomedPageUri by remember { mutableStateOf<Uri?>(null) }
-                var isProgrammaticScroll by remember { mutableStateOf(false) }
-                val isZoomed = zoomedPageUri == uiState.selectedUri
+                key(uiState.sortOrder, uiState.showFavoritesOnly) {
+                    val pagerState = rememberPagerState(
+                        initialPage = pagerUris.indexOf(uiState.selectedUri).coerceAtLeast(0),
+                        pageCount = { pagerUris.size }
+                    )
+                    var zoomedPageUri by remember { mutableStateOf<Uri?>(null) }
+                    var isProgrammaticScroll by remember { mutableStateOf(false) }
+                    val isZoomed = zoomedPageUri == uiState.selectedUri
 
-                val currentPagerUris by rememberUpdatedState(pagerUris)
-                val currentSelectedUri by rememberUpdatedState(uiState.selectedUri)
+                    val currentPagerUris by rememberUpdatedState(pagerUris)
+                    val currentSelectedUri by rememberUpdatedState(uiState.selectedUri)
 
-                LaunchedEffect(uiState.selectedUri, pagerUris) {
-                    val targetIndex = pagerUris.indexOf(uiState.selectedUri)
-                    if (targetIndex >= 0 &&
-                        (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex)
-                    ) {
-                        isProgrammaticScroll = true
-                        try {
-                            if (abs(pagerState.currentPage - targetIndex) == 1) {
-                                pagerState.animateScrollToPage(targetIndex)
-                            } else {
-                                pagerState.scrollToPage(targetIndex)
+                    LaunchedEffect(uiState.selectedUri, pagerUris) {
+                        val targetIndex = pagerUris.indexOf(uiState.selectedUri)
+                        if (targetIndex >= 0 &&
+                            (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex)
+                        ) {
+                            isProgrammaticScroll = true
+                            try {
+                                if (abs(pagerState.currentPage - targetIndex) == 1) {
+                                    pagerState.animateScrollToPage(targetIndex)
+                                } else {
+                                    pagerState.scrollToPage(targetIndex)
+                                }
+                            } finally {
+                                isProgrammaticScroll = false
                             }
-                        } finally {
-                            isProgrammaticScroll = false
                         }
                     }
-                }
 
-                LaunchedEffect(pagerState) {
-                    snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
-                        .collect { (settled, scrolling) ->
-                            if (!scrolling && !isProgrammaticScroll) {
-                                val uri = currentPagerUris.getOrNull(settled)
-                                if (uri != null && uri != currentSelectedUri) {
-                                    viewModel.selectImage(uri)
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                            .collect { (settled, scrolling) ->
+                                if (!scrolling && !isProgrammaticScroll) {
+                                    val uri = currentPagerUris.getOrNull(settled)
+                                    if (uri != null && uri != currentSelectedUri) {
+                                        viewModel.selectImage(uri)
+                                    }
                                 }
                             }
-                        }
-                }
-
-                LaunchedEffect(pagerState, pagerUris.size, uiState.hasMoreImages, uiState.isLoadingMoreImages) {
-                    snapshotFlow { pagerState.currentPage }
-                        .collect { page ->
-                            if (pagerUris.isNotEmpty() &&
-                                page >= pagerUris.size - 5 &&
-                                uiState.hasMoreImages &&
-                                !uiState.isLoadingMoreImages
-                            ) {
-                                viewModel.loadMoreImages()
-                            }
-                        }
-                }
-
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    key = { index -> pagerUris[index].toString() },
-                    userScrollEnabled = !isZoomed && !isLongPressComparing && !isHoldCompareButtonPressed,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val pageUri = pagerUris[page]
-                    val isSelectedPage = pageUri == uiState.selectedUri
-                    val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = pageUri) {
-                        value = viewModel.loadPreviewBitmap(pageUri)
                     }
 
-                    val pageBitmap = if (isSelectedPage) {
-                        uiState.bitmap ?: previewBitmap
-                    } else {
-                        previewBitmap
-                    }
-                    val pageIsLoading = if (isSelectedPage) {
-                        uiState.isLoading && uiState.bitmap == null && previewBitmap == null
-                    } else {
-                        previewBitmap == null
+                    LaunchedEffect(pagerState, pagerUris.size, uiState.hasMoreImages, uiState.isLoadingMoreImages) {
+                        snapshotFlow { pagerState.currentPage }
+                            .collect { page ->
+                                if (pagerUris.isNotEmpty() &&
+                                    page >= pagerUris.size - 5 &&
+                                    uiState.hasMoreImages &&
+                                    !uiState.isLoadingMoreImages
+                                ) {
+                                    viewModel.loadMoreImages()
+                                }
+                            }
                     }
 
-                    ZoomableImageContainer(
-                        bitmap = pageBitmap,
-                        isLoading = pageIsLoading,
-                        rotationDegrees = if (isSelectedPage) uiState.rotationDegrees else 0f,
-                        flipHorizontal = if (isSelectedPage) uiState.flipHorizontal else false,
-                        flipVertical = if (isSelectedPage) uiState.flipVertical else false,
-                        onTap = { viewModel.toggleHudVisibility() },
-                        compareBitmap = if (isSelectedPage && uiState.canUndo) uiState.originalBitmap else null,
-                        forceShowOriginal = isSelectedPage && isHoldCompareButtonPressed,
-                        onComparingChange = { comparing ->
-                            if (isSelectedPage) {
-                                onComparingChange(comparing)
-                            }
-                        },
-                        onZoomChange = { zoomed ->
-                            if (zoomed) {
-                                zoomedPageUri = pageUri
-                            } else if (zoomedPageUri == pageUri) {
-                                zoomedPageUri = null
-                            }
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        key = { index -> pagerUris[index].toString() },
+                        userScrollEnabled = !isZoomed && !isLongPressComparing && !isHoldCompareButtonPressed,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val pageUri = pagerUris[page]
+                        val isSelectedPage = pageUri == uiState.selectedUri
+                        val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = pageUri) {
+                            value = viewModel.loadPreviewBitmap(pageUri)
                         }
-                    )
+
+                        val pageBitmap = if (isSelectedPage) {
+                            uiState.bitmap ?: previewBitmap
+                        } else {
+                            previewBitmap
+                        }
+                        val pageIsLoading = if (isSelectedPage) {
+                            uiState.isLoading && uiState.bitmap == null && previewBitmap == null
+                        } else {
+                            previewBitmap == null
+                        }
+
+                        ZoomableImageContainer(
+                            bitmap = pageBitmap,
+                            isLoading = pageIsLoading,
+                            rotationDegrees = if (isSelectedPage) uiState.rotationDegrees else 0f,
+                            flipHorizontal = if (isSelectedPage) uiState.flipHorizontal else false,
+                            flipVertical = if (isSelectedPage) uiState.flipVertical else false,
+                            onTap = { viewModel.toggleHudVisibility() },
+                            compareBitmap = if (isSelectedPage && uiState.canUndo) uiState.originalBitmap else null,
+                            forceShowOriginal = isSelectedPage && isHoldCompareButtonPressed,
+                            onComparingChange = { comparing ->
+                                if (isSelectedPage) {
+                                    onComparingChange(comparing)
+                                }
+                            },
+                            onZoomChange = { zoomed ->
+                                if (zoomed) {
+                                    zoomedPageUri = pageUri
+                                } else if (zoomedPageUri == pageUri) {
+                                    zoomedPageUri = null
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }

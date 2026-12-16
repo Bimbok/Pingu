@@ -2,6 +2,7 @@ package com.pingu.image.data.repository
 
 import android.content.ContentResolver
 import android.content.Context
+import android.database.Cursor
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Matrix
@@ -11,10 +12,12 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.util.LruCache
 import androidx.exifinterface.media.ExifInterface
+import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.Collator
 
 class ImageRepository(private val context: Context) {
 
@@ -228,59 +231,58 @@ class ImageRepository(private val context: Context) {
     }
 
     /**
-     * Loads a page of images from device MediaStore ordered newest-first.
+     * Loads a page of images from device MediaStore ordered by [sortOrder].
      */
-    suspend fun getImagesPage(limit: Int = 40, offset: Int = 0): List<ImageData> = withContext(Dispatchers.IO) {
+    suspend fun getImagesPage(
+        limit: Int = 40,
+        offset: Int = 0,
+        sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST
+    ): List<ImageData> = withContext(Dispatchers.IO) {
         if (limit <= 0 || offset < 0) return@withContext emptyList()
 
         val list = mutableListOf<ImageData>()
-        val projection = arrayOf(
-            MediaStore.Images.Media._ID,
-            MediaStore.Images.Media.DISPLAY_NAME,
-            MediaStore.Images.Media.SIZE,
-            MediaStore.Images.Media.WIDTH,
-            MediaStore.Images.Media.HEIGHT,
-            MediaStore.Images.Media.MIME_TYPE,
-            MediaStore.Images.Media.DATE_ADDED
-        )
-
-        val queryUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
-        } else {
-            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
-        }
+        val queryUri = mediaStoreCollectionUri()
 
         try {
             val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val (sortColumn, sortDirection) = when (sortOrder) {
+                    GallerySortOrder.NEWEST_FIRST ->
+                        MediaStore.Images.Media.DATE_ADDED to ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
+                    GallerySortOrder.OLDEST_FIRST ->
+                        MediaStore.Images.Media.DATE_ADDED to ContentResolver.QUERY_SORT_DIRECTION_ASCENDING
+                    GallerySortOrder.FILENAME ->
+                        MediaStore.Images.Media.DISPLAY_NAME to ContentResolver.QUERY_SORT_DIRECTION_ASCENDING
+                }
                 val queryArgs = Bundle().apply {
-                    putStringArray(
-                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                        arrayOf(MediaStore.Images.Media.DATE_ADDED)
-                    )
-                    putInt(
-                        ContentResolver.QUERY_ARG_SORT_DIRECTION,
-                        ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
-                    )
+                    putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(sortColumn))
+                    putInt(ContentResolver.QUERY_ARG_SORT_DIRECTION, sortDirection)
+                    if (sortOrder == GallerySortOrder.FILENAME) {
+                        putInt(ContentResolver.QUERY_ARG_SORT_COLLATION, Collator.PRIMARY)
+                    }
                     putInt(ContentResolver.QUERY_ARG_LIMIT, limit)
                     putInt(ContentResolver.QUERY_ARG_OFFSET, offset)
                 }
-                context.contentResolver.query(queryUri, projection, queryArgs, null)
+                try {
+                    context.contentResolver.query(queryUri, IMAGE_PROJECTION, queryArgs, null)
+                } catch (_: IllegalArgumentException) {
+                    queryArgs.remove(ContentResolver.QUERY_ARG_SORT_COLLATION)
+                    context.contentResolver.query(queryUri, IMAGE_PROJECTION, queryArgs, null)
+                }
             } else {
-                val sortOrder =
-                    "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
-                context.contentResolver.query(queryUri, projection, null, null, sortOrder)
+                val legacySortOrder = when (sortOrder) {
+                    GallerySortOrder.NEWEST_FIRST ->
+                        "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media._ID} DESC"
+                    GallerySortOrder.OLDEST_FIRST ->
+                        "${MediaStore.Images.Media.DATE_ADDED} ASC, ${MediaStore.Images.Media._ID} ASC"
+                    GallerySortOrder.FILENAME ->
+                        "${MediaStore.Images.Media.DISPLAY_NAME} COLLATE NOCASE ASC, ${MediaStore.Images.Media._ID} ASC"
+                }
+                context.contentResolver.query(queryUri, IMAGE_PROJECTION, null, null, legacySortOrder)
             }
 
             cursor?.use { c ->
-                val idColumn = c.getColumnIndex(MediaStore.Images.Media._ID)
-                val nameColumn = c.getColumnIndex(MediaStore.Images.Media.DISPLAY_NAME)
-                val sizeColumn = c.getColumnIndex(MediaStore.Images.Media.SIZE)
-                val widthColumn = c.getColumnIndex(MediaStore.Images.Media.WIDTH)
-                val heightColumn = c.getColumnIndex(MediaStore.Images.Media.HEIGHT)
-                val mimeColumn = c.getColumnIndex(MediaStore.Images.Media.MIME_TYPE)
-                val dateColumn = c.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
-
-                if (idColumn < 0) return@use
+                val indices = CursorImageIndices.from(c)
+                if (indices.idColumn < 0) return@use
 
                 val canRead = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
                     true
@@ -290,26 +292,9 @@ class ImageRepository(private val context: Context) {
 
                 if (canRead) {
                     while (c.moveToNext() && list.size < limit) {
-                        val id = c.getLong(idColumn)
-                        val name = if (nameColumn >= 0) c.getString(nameColumn) ?: "Image $id" else "Image $id"
-                        val size = if (sizeColumn >= 0) c.getLong(sizeColumn) else 0L
-                        val width = if (widthColumn >= 0) c.getInt(widthColumn) else 0
-                        val height = if (heightColumn >= 0) c.getInt(heightColumn) else 0
-                        val mime = if (mimeColumn >= 0) c.getString(mimeColumn) else null
-                        val date = if (dateColumn >= 0) c.getLong(dateColumn) else 0L
-
+                        val id = c.getLong(indices.idColumn)
                         val contentUri = Uri.withAppendedPath(queryUri, id.toString())
-                        list.add(
-                            ImageData(
-                                uri = contentUri,
-                                displayName = name,
-                                sizeBytes = size,
-                                width = width,
-                                height = height,
-                                mimeType = mime,
-                                dateTakenEpoch = date
-                            )
-                        )
+                        list.add(readImageDataFromCursor(c, indices, contentUri, fallbackName = "Image $id"))
                     }
                 }
             }
@@ -318,6 +303,115 @@ class ImageRepository(private val context: Context) {
         }
 
         list
+    }
+
+    /**
+     * Resolves a set of favorite URIs into [ImageData] entries sorted by [sortOrder].
+     */
+    suspend fun getImagesByUris(
+        uriStrings: Set<String>,
+        sortOrder: GallerySortOrder = GallerySortOrder.NEWEST_FIRST
+    ): List<ImageData> = withContext(Dispatchers.IO) {
+        if (uriStrings.isEmpty()) return@withContext emptyList()
+
+        val resolved = mutableListOf<ImageData>()
+        for (uriString in uriStrings) {
+            val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: continue
+            val item = resolveSingleImage(uri)
+            if (item != null) {
+                resolved.add(item)
+            }
+        }
+        sortGalleryImages(resolved, sortOrder)
+    }
+
+    private fun resolveSingleImage(uri: Uri): ImageData? {
+        try {
+            val projection = arrayOf(
+                MediaStore.MediaColumns.DISPLAY_NAME,
+                MediaStore.MediaColumns.SIZE,
+                MediaStore.MediaColumns.WIDTH,
+                MediaStore.MediaColumns.HEIGHT,
+                MediaStore.MediaColumns.MIME_TYPE,
+                MediaStore.Images.Media.DATE_ADDED
+            )
+            context.contentResolver.query(uri, projection, null, null, null)?.use { c ->
+                if (c.moveToFirst()) {
+                    val indices = CursorImageIndices.from(c)
+                    val fallbackName = uri.lastPathSegment ?: "Image"
+                    return readImageDataFromCursor(c, indices, uri, fallbackName)
+                }
+            }
+        } catch (_: Throwable) {
+            // Fall back to lightweight query or stream check below
+        }
+
+        return try {
+            context.contentResolver.openAssetFileDescriptor(uri, "r")?.use {
+                ImageData(
+                    uri = uri,
+                    displayName = uri.lastPathSegment ?: "Image"
+                )
+            }
+        } catch (_: Throwable) {
+            null
+        }
+    }
+
+    private fun mediaStoreCollectionUri(): Uri =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL)
+        } else {
+            MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+        }
+
+    private fun readImageDataFromCursor(
+        cursor: Cursor,
+        indices: CursorImageIndices,
+        uri: Uri,
+        fallbackName: String
+    ): ImageData = ImageData(
+        uri = uri,
+        displayName = if (indices.nameColumn >= 0) cursor.getString(indices.nameColumn) ?: fallbackName else fallbackName,
+        sizeBytes = if (indices.sizeColumn >= 0) cursor.getLong(indices.sizeColumn) else 0L,
+        width = if (indices.widthColumn >= 0) cursor.getInt(indices.widthColumn) else 0,
+        height = if (indices.heightColumn >= 0) cursor.getInt(indices.heightColumn) else 0,
+        mimeType = if (indices.mimeColumn >= 0) cursor.getString(indices.mimeColumn) else null,
+        dateTakenEpoch = if (indices.dateColumn >= 0) cursor.getLong(indices.dateColumn) else 0L
+    )
+
+    private data class CursorImageIndices(
+        val idColumn: Int,
+        val nameColumn: Int,
+        val sizeColumn: Int,
+        val widthColumn: Int,
+        val heightColumn: Int,
+        val mimeColumn: Int,
+        val dateColumn: Int
+    ) {
+        companion object {
+            fun from(cursor: Cursor) = CursorImageIndices(
+                idColumn = cursor.getColumnIndex(MediaStore.Images.Media._ID),
+                nameColumn = cursor.getColumnIndex(MediaStore.MediaColumns.DISPLAY_NAME),
+                sizeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE),
+                widthColumn = cursor.getColumnIndex(MediaStore.MediaColumns.WIDTH),
+                heightColumn = cursor.getColumnIndex(MediaStore.MediaColumns.HEIGHT),
+                mimeColumn = cursor.getColumnIndex(MediaStore.MediaColumns.MIME_TYPE),
+                dateColumn = cursor.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
+            )
+        }
+    }
+
+    private companion object {
+        val IMAGE_PROJECTION = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.DISPLAY_NAME,
+            MediaStore.Images.Media.SIZE,
+            MediaStore.Images.Media.WIDTH,
+            MediaStore.Images.Media.HEIGHT,
+            MediaStore.Images.Media.MIME_TYPE,
+            MediaStore.Images.Media.DATE_ADDED
+        )
     }
 
     private fun getExifOrientation(uri: Uri): Int {

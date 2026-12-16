@@ -20,6 +20,22 @@ data class ExportedImage(
     val mimeType: String
 )
 
+enum class GallerySortOrder(val label: String) {
+    NEWEST_FIRST("Newest first"),
+    OLDEST_FIRST("Oldest first"),
+    FILENAME("Filename")
+}
+
+data class SlideshowConfig(
+    val intervalSeconds: Int = 3,
+    val shuffle: Boolean = false,
+    val repeat: Boolean = true
+) {
+    companion object {
+        val INTERVAL_CHOICES = listOf(2, 3, 5, 10)
+    }
+}
+
 /**
  * Comprehensive EXIF and File Metadata extracted from an image.
  */
