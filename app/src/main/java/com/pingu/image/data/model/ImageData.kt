@@ -15,6 +15,11 @@ data class ImageData(
     val dateTakenEpoch: Long = 0L
 )
 
+data class ExportedImage(
+    val uri: Uri,
+    val mimeType: String
+)
+
 /**
  * Comprehensive EXIF and File Metadata extracted from an image.
  */

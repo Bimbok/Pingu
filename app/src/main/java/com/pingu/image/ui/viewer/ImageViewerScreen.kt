@@ -3,6 +3,7 @@ package com.pingu.image.ui.viewer
 import android.Manifest
 import android.app.Activity
 import android.app.RecoverableSecurityException
+import android.content.ClipData
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -35,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -58,6 +61,7 @@ import com.pingu.image.ui.viewer.components.ToolsMenuSheet
 import com.pingu.image.ui.viewer.components.ViewerBottomBar
 import com.pingu.image.ui.viewer.components.ViewerTopBar
 import com.pingu.image.ui.viewer.components.ZoomableImageContainer
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -72,6 +76,8 @@ fun ImageViewerScreen(
     var isLongPressComparing by remember { mutableStateOf(false) }
     var isHoldCompareButtonPressed by remember { mutableStateOf(false) }
     var pendingDeleteUri by remember { mutableStateOf<Uri?>(null) }
+    var isPreparingImageAction by remember { mutableStateOf(false) }
+    val imageActionScope = rememberCoroutineScope()
 
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let {
@@ -83,6 +89,35 @@ fun ImageViewerScreen(
     LaunchedEffect(initialUri) {
         if (initialUri != null) {
             viewModel.selectImage(initialUri)
+        }
+    }
+
+    val launchEditedImageAction: (String, String, String) -> Unit = { action, chooserTitle, errorMessage ->
+        if (!isPreparingImageAction) {
+            if (uiState.bitmap == null) {
+                Toast.makeText(context, "No image selected", Toast.LENGTH_SHORT).show()
+            } else {
+                isPreparingImageAction = true
+                imageActionScope.launch {
+                    try {
+                        val exportedImage = viewModel.prepareImageForExternalUse()
+                        if (exportedImage == null) {
+                            Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                        } else {
+                            launchImageAction(
+                                context = context,
+                                uri = exportedImage.uri,
+                                mimeType = exportedImage.mimeType,
+                                action = action,
+                                chooserTitle = chooserTitle,
+                                errorMessage = errorMessage
+                            )
+                        }
+                    } finally {
+                        isPreparingImageAction = false
+                    }
+                }
+            }
         }
     }
 
@@ -221,7 +256,7 @@ fun ImageViewerScreen(
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
                 isSlideshowActive = uiState.isSlideshowActive,
                 onSetAsWallpaper = {
-                    launchImageAction(context, uiState.selectedUri, Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
+                    launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                 },
                 onPickImageClick = openPhotoPicker,
                 canDelete = uiState.selectedUri != null,
@@ -287,13 +322,13 @@ fun ImageViewerScreen(
                     onRotateClick = { viewModel.rotateRight() },
                     onInfoClick = { viewModel.setDetailsSheetVisible(true) },
                     onShareClick = {
-                        launchImageAction(context, uiState.selectedUri, Intent.ACTION_SEND, "Share Image via", "Could not share image")
+                        launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
                     },
                     onSaveClick = {
                         uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
                     },
                     onWallpaperClick = {
-                        launchImageAction(context, uiState.selectedUri, Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
+                        launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                     },
                     onDismissRequest = { viewModel.setToolsSheetVisible(false) }
                 )
@@ -330,6 +365,10 @@ fun ImageViewerScreen(
                     onDynamicColorToggle = { viewModel.setDynamicColorEnabled(it) },
                     onDismissRequest = { viewModel.setThemeDialogVisible(false) }
                 )
+            }
+
+            if (isPreparingImageAction) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
     }
@@ -501,27 +540,28 @@ private fun ViewerCanvasContent(
 
 private fun launchImageAction(
     context: Context,
-    uri: Uri?,
+    uri: Uri,
+    mimeType: String,
     action: String,
     chooserTitle: String,
     errorMessage: String
 ) {
-    if (uri == null) {
-        Toast.makeText(context, "No image selected", Toast.LENGTH_SHORT).show()
-        return
-    }
     try {
         val intent = Intent(action).apply {
             if (action == Intent.ACTION_SEND) {
-                type = "image/*"
+                type = mimeType
                 putExtra(Intent.EXTRA_STREAM, uri)
             } else {
-                setDataAndType(uri, "image/*")
-                putExtra("mimeType", "image/*")
+                setDataAndType(uri, mimeType)
+                putExtra("mimeType", mimeType)
             }
+            clipData = ClipData.newRawUri("image", uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
+        val chooser = Intent.createChooser(intent, chooserTitle).apply {
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(chooser)
     } catch (_: Throwable) {
         Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
     }

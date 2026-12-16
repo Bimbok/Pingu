@@ -6,6 +6,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -18,9 +19,13 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
+import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 
 enum class CompressionLevel {
@@ -170,6 +175,68 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
+     * Applies viewer transformations only when exporting, avoiding bitmap copies while browsing.
+     */
+    suspend fun applyExportTransformations(
+        bitmap: Bitmap,
+        rotationDegrees: Float,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean
+    ): Bitmap = withContext(Dispatchers.Default) {
+        val normalizedRotation = ((rotationDegrees % 360f) + 360f) % 360f
+        if (normalizedRotation == 0f && !flipHorizontal && !flipVertical) {
+            return@withContext bitmap
+        }
+
+        val matrix = Matrix()
+        if (flipHorizontal || flipVertical) {
+            matrix.postScale(
+                if (flipHorizontal) -1f else 1f,
+                if (flipVertical) -1f else 1f
+            )
+        }
+        if (normalizedRotation != 0f) {
+            matrix.postRotate(normalizedRotation)
+        }
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    /**
+     * Writes an edited bitmap to a private cache file that can be shared through FileProvider.
+     */
+    suspend fun cacheBitmapForSharing(bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
+        val directory = File(context.cacheDir, SHARED_IMAGE_DIRECTORY)
+        if ((!directory.exists() && !directory.mkdirs()) || !directory.isDirectory) {
+            return@withContext null
+        }
+
+        val now = System.currentTimeMillis()
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && now - file.lastModified() > SHARED_IMAGE_MAX_AGE_MS) {
+                file.delete()
+            }
+        }
+
+        val outputFile = File(directory, "Pingu_$now.jpg")
+        try {
+            FileOutputStream(outputFile).use { output ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                    throw IOException("Could not encode image")
+                }
+            }
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outputFile
+            )
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            outputFile.delete()
+            null
+        }
+    }
+
+    /**
      * Saves bitmap directly to device Pictures/Pingu gallery.
      */
     suspend fun saveBitmapToGallery(
@@ -197,9 +264,10 @@ class ImageProcessingRepository(private val context: Context) {
         val uri = resolver.insert(collectionUri, contentValues) ?: return@withContext null
 
         try {
-            resolver.openOutputStream(uri)?.use { os: OutputStream ->
+            val saved = resolver.openOutputStream(uri)?.use { os: OutputStream ->
                 bitmap.compress(format, quality, os)
-            }
+            } == true
+            if (!saved) throw IOException("Could not encode image")
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 contentValues.clear()
@@ -349,6 +417,9 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     companion object {
+        private const val SHARED_IMAGE_DIRECTORY = "shared_images"
+        private const val SHARED_IMAGE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
         fun drawMarkupStrokes(
             canvas: Canvas,
             width: Float,

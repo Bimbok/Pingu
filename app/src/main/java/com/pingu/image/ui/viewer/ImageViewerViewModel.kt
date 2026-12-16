@@ -1,10 +1,12 @@
 package com.pingu.image.ui.viewer
 
 import android.app.Application
+import android.content.Context
 import android.graphics.Bitmap
 import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.pingu.image.data.model.ExportedImage
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageMetadata
 import com.pingu.image.data.repository.ImageProcessingRepository
@@ -52,8 +54,16 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     private val repository = ImageRepository(application)
     val processingRepository = ImageProcessingRepository(application)
+    private val preferences = application.getSharedPreferences(PREFERENCES_NAME, Context.MODE_PRIVATE)
 
-    private val _uiState = MutableStateFlow(ImageViewerUiState())
+    private val _uiState = MutableStateFlow(
+        ImageViewerUiState(
+            themeMode = preferences.getString(KEY_THEME_MODE, null).let { savedMode ->
+                ThemeMode.entries.firstOrNull { it.name == savedMode } ?: ThemeMode.SYSTEM
+            },
+            isDynamicColorEnabled = preferences.getBoolean(KEY_DYNAMIC_COLOR, true)
+        )
+    )
     val uiState: StateFlow<ImageViewerUiState> = _uiState.asStateFlow()
 
     private var slideshowJob: Job? = null
@@ -332,15 +342,69 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun saveBitmapToGallery(bitmap: Bitmap) {
+        val exportState = _uiState.value
         viewModelScope.launch {
-            val fileName = "Pingu_${System.currentTimeMillis()}"
-            val uri = processingRepository.saveBitmapToGallery(bitmap, fileName)
-            if (uri != null) {
-                _uiState.update { it.copy(toastMessage = "Saved image to Pictures/Pingu") }
-                loadRecentImages()
-            } else {
+            try {
+                val exportBitmap = processingRepository.applyExportTransformations(
+                    bitmap = bitmap,
+                    rotationDegrees = exportState.rotationDegrees,
+                    flipHorizontal = exportState.flipHorizontal,
+                    flipVertical = exportState.flipVertical
+                )
+                try {
+                    val fileName = "Pingu_${System.currentTimeMillis()}"
+                    val uri = processingRepository.saveBitmapToGallery(exportBitmap, fileName)
+                    if (uri != null) {
+                        _uiState.update { it.copy(toastMessage = "Saved image to Pictures/Pingu") }
+                        loadRecentImages()
+                    } else {
+                        _uiState.update { it.copy(toastMessage = "Could not save image") }
+                    }
+                } finally {
+                    if (exportBitmap !== bitmap) exportBitmap.recycle()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Throwable) {
+                e.printStackTrace()
                 _uiState.update { it.copy(toastMessage = "Could not save image") }
             }
+        }
+    }
+
+    suspend fun prepareImageForExternalUse(): ExportedImage? {
+        val state = _uiState.value
+        val bitmap = state.bitmap ?: return null
+        val selectedUri = state.selectedUri ?: return null
+        val hasTransformations = state.rotationDegrees % 360f != 0f ||
+            state.flipHorizontal || state.flipVertical
+
+        if (bitmap === state.originalBitmap && !hasTransformations) {
+            return ExportedImage(
+                uri = selectedUri,
+                mimeType = state.metadata?.mimeType?.takeIf { it.isNotBlank() } ?: "image/*"
+            )
+        }
+
+        return try {
+            val exportBitmap = processingRepository.applyExportTransformations(
+                bitmap = bitmap,
+                rotationDegrees = state.rotationDegrees,
+                flipHorizontal = state.flipHorizontal,
+                flipVertical = state.flipVertical
+            )
+            try {
+                processingRepository.cacheBitmapForSharing(exportBitmap)?.let { uri ->
+                    ExportedImage(uri = uri, mimeType = "image/jpeg")
+                }
+            } finally {
+                if (exportBitmap !== bitmap) exportBitmap.recycle()
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            null
         }
     }
 
@@ -350,10 +414,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setThemeMode(mode: ThemeMode) {
         _uiState.update { it.copy(themeMode = mode) }
+        preferences.edit().putString(KEY_THEME_MODE, mode.name).apply()
     }
 
     fun setDynamicColorEnabled(enabled: Boolean) {
         _uiState.update { it.copy(isDynamicColorEnabled = enabled) }
+        preferences.edit().putBoolean(KEY_DYNAMIC_COLOR, enabled).apply()
     }
 
     fun toggleSlideshow() {
@@ -458,5 +524,8 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     companion object {
         private const val MAX_HISTORY_STEPS = 10
         private const val PAGE_SIZE = 40
+        private const val PREFERENCES_NAME = "pingu_settings"
+        private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_DYNAMIC_COLOR = "dynamic_color"
     }
 }
