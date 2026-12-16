@@ -1,5 +1,7 @@
 <div align="center">
 
+<img src="assets/logo.svg" alt="Pingu Logo" width="112" height="112" />
+
 # Pingu
 
 Lightweight Android image viewer and quick-edit utility built with Kotlin, Jetpack Compose, and Material 3 (~1.5 MB release APK).
