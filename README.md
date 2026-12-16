@@ -1,56 +1,76 @@
+<div align="center">
+
+<img src="assets/logo.svg" alt="Pingu Logo" width="112" height="112" />
+
 # Pingu
 
-Pingu is a lightweight, fast Android image viewer and quick-edit utility built with Kotlin, Jetpack Compose, and Material 3. Designed to keep dependencies minimal and binary size small (~1.4 MB release APK), it provides smooth gesture-driven browsing alongside essential on-device editing tools.
+Lightweight Android image viewer and quick-edit utility built with Kotlin, Jetpack Compose, and Material 3 (~1.5 MB release APK).
 
-## Features
+---
 
-### Viewing and Navigation
-- **Swipe Between Images**: Smooth horizontal paging across all gallery images with adjacent-page preview preloading (`HorizontalPager`).
-- **Zoom and Pan**: Pinch-to-zoom, pan while zoomed, and double-tap to zoom in or reset.
-- **Lazy Paginated Thumbnail Strip**: Floating bottom thumbnail strip with incremental MediaStore pagination (40 items per page), in-memory LRU thumbnail caching, and newest-first ordering.
-- **Slideshow Mode**: Auto-advancing slideshow accessible from the top overflow menu.
-- **Immersive HUD**: Tap the image canvas to toggle the floating top and bottom controls.
-- **Intent and Picker Support**: Launch images directly via Android `VIEW` / `SEND` intents or select photos with the system Photo Picker.
+## Capabilities
 
-### Quick Transforms
-- Floating bottom bar for instant **Rotate Left**, **Rotate Right**, **Flip Horizontal**, and **Reset View** actions.
+### Browsing and Organization
 
-### Utility Tools (Tools Sheet)
-- **Privacy Blur / Markup**: Paint blur, pixelate mosaic, or solid marker strokes with adjustable brush size and color, stroke undo, and clear.
-- **Shape Crop**: Resizable corner and edge handles with rule-of-thirds guides, aspect-ratio locking, and presets for Free, 1:1, Circle, 4:3, 3:4, 16:9, 9:16, 3:2, and 2:3.
-- **Lasso Crop**: Draw freehand crop paths directly on the image.
-- **Compress**: Reduce image file size with High, Medium, Low, or Custom quality and resolution scale presets, then apply in-place or save to gallery.
-- **Undo / Redo and Hold-to-Compare**: Up to 10 steps of edit history, a floating compare control bar, and long-press on the canvas to preview the original image.
-- **Image Details**: Modal bottom sheet showing file metadata and EXIF attributes (dimensions, megapixels, size, camera model, exposure settings, and GPS coordinates when present).
-- **Save, Share, and Wallpaper**: Export edited images to `Pictures/Pingu`, share via the Android share sheet, or set as device wallpaper.
+**Fluid Navigation** — Horizontal swiping (`HorizontalPager`) with adjacent-page preview preloading, pinch-to-zoom, pan, double-tap zoom, and tap-to-toggle immersive HUD.
 
-### File Management and Theming
-- **Delete Image**: Scoped Storage delete action in the top overflow menu using `MediaStore.createDeleteRequest` on Android 11+ and `RecoverableSecurityException` handling on Android 8-10.
-- **Theme Settings**: Switch between System, Light, and Dark modes with optional Material You Dynamic Color.
-- **Adaptive Monochrome Icon**: Supports themed home screen icons on Android 13+.
+**Paginated Gallery and Thumbnail Strip** — Incremental MediaStore loading (40 items per page) backed by an in-memory LRU thumbnail cache.
 
-## Release Notes
+**Album Browsing** — Browse device folders including Camera, Screenshots, and Downloads via a visual cover-grid sheet with paginated folder filtering.
 
-### v1.1
-- Version bump (`versionCode = 2`, `versionName = "1.1"`).
-- Lazy paginated gallery loading across the entire MediaStore image collection (`40` items per page), in-memory LRU thumbnail cache, and newest-first sort fix.
-- Resizable Shape Crop box with corner/edge handles, rule-of-thirds overlay, accurate aspect-ratio math (`1:1` square fix), and expanded presets (`Free`, `1:1`, `Circle`, `4:3`, `3:4`, `16:9`, `9:16`, `3:2`, `2:3`).
-- Removed the redundant back button from the top bar.
+**Sorting** — Order gallery and album views by Newest First, Oldest First, or Filename.
 
-### v1.0
-- Initial release (`versionCode = 1`, `versionName = "1.0"`).
-- Swipe navigation (`HorizontalPager`), zoomable canvas, floating rounded HUD, and thumbnail strip.
-- Privacy Blur / Markup, Shape Crop, Lasso Crop, and Image Compression tools.
-- Multi-step Undo / Redo stack and Hold-to-Compare preview.
-- Scoped Storage image deletion from the top menu, EXIF details sheet, slideshow mode, and Material 3 dynamic theming with monochrome adaptive icon.
+**Favorites** — Toggle favorites directly from the viewer top bar and filter the gallery to show only favorited images, stored locally without a database.
+
+**Slideshow** — Configurable playback with 2, 3, 5, or 10 second intervals, shuffle, and repeat controls.
+
+**Intent and Picker Support** — Open images via Android `VIEW` / `SEND` intents or select photos through the system Photo Picker.
+
+---
+
+### Editing and Adjustments
+
+**Color Adjustments** — Live `ColorMatrix` preview for Brightness, Contrast, and Saturation with full Undo/Redo and Hold-to-Compare support.
+
+**Quick Transforms** — Instant Rotate Left, Rotate Right, Flip Horizontal, and Reset View controls in the floating bottom bar.
+
+**Privacy Blur and Markup** — Paint blur, pixelate mosaic, pen, or highlighter strokes with adjustable brush size, color palette, stroke undo, and clear.
+
+**Shape Crop** — Resizable corner and edge handles, rule-of-thirds overlay, aspect-ratio locking, and presets (`Free`, `1:1`, `Circle`, `4:3`, `3:4`, `16:9`, `9:16`, `3:2`, `2:3`).
+
+**Lasso Crop** — Freehand path cropping directly on the image canvas.
+
+**Edit History and Comparison** — Up to 10 steps of Undo/Redo history, a floating compare control bar, and long-press on the canvas to preview the original image.
+
+---
+
+### Export, Metadata, and File Management
+
+**Export and Compression** — Presets (`High`, `Medium`, `Low`, `Custom`), exact Width x Height resizing with optional aspect lock, `JPEG` / `PNG` / `WebP` output formats, and optional EXIF/GPS metadata removal.
+
+**Image Details** — Modal bottom sheet displaying file specs and EXIF attributes (dimensions, megapixels, size, camera settings, timestamp, and GPS coordinates) with one-tap clipboard copy.
+
+**Share, Wallpaper, and Delete** — Export transformed or edited images via `FileProvider` for sharing and wallpaper actions, or delete files via Scoped Storage (`MediaStore.createDeleteRequest` on Android 11+ and `RecoverableSecurityException` handling on Android 8–10).
+
+**Theming** — System, Light, and Dark modes with optional Material You Dynamic Color and a monochrome adaptive launcher icon (Android 13+).
+
+---
+
+## Changelog
+
+| Version | Highlights |
+| :--- | :--- |
+| **1.3** | Added Brightness/Contrast/Saturation adjustments (`ColorMatrix`), extended export controls (exact dimensions, JPEG/PNG/WebP, optional EXIF/GPS removal), MediaStore album browsing, Favorites with local persistence, configurable Slideshow controls (2/3/5/10s, shuffle, repeat), gallery sorting (newest, oldest, filename), `FileProvider` export for edited share/wallpaper actions, persisted preferences, and modular component refactoring. |
+| **1.1** | Added lazy paginated MediaStore gallery loading (40 items/page), LRU thumbnail cache, resizable Shape Crop handles with rule-of-thirds guides and aspect-ratio presets, and top bar cleanup. |
+| **1.0** | Initial release with `HorizontalPager` navigation, zoomable canvas, Privacy Blur/Markup, Shape Crop, Lasso Crop, Compression dialog, 10-step Undo/Redo, Hold-to-Compare, EXIF details sheet, Scoped Storage delete, and Material 3 dynamic theming. |
+
+---
 
 ## Requirements and Build
 
-- **Min SDK**: 26 (Android 8.0)
-- **Compile / Target SDK**: 37
-- **Tech Stack**: Kotlin, Jetpack Compose, Material 3, AndroidX ExifInterface
+**Min SDK:** 26 (Android 8.0) &nbsp;|&nbsp; **Compile / Target SDK:** 37 &nbsp;|&nbsp; **Stack:** Kotlin, Jetpack Compose, Material 3, AndroidX ExifInterface
 
-Build and test from the project root:
+</div>
 
 ```bash
 # Run unit tests
@@ -63,28 +83,43 @@ Build and test from the project root:
 ./gradlew :app:assembleRelease
 ```
 
+<div align="center">
+
 ## Project Structure
+
+</div>
 
 ```text
 app/src/main/java/com/pingu/image/
 ├── MainActivity.kt
 ├── data/
-│   ├── model/ImageData.kt
+│   ├── model/
+│   │   └── ImageData.kt
 │   └── repository/
+│       ├── GalleryLogic.kt
+│       ├── ImageProcessingRepository.kt
 │       ├── ImageRepository.kt
-│       └── ImageProcessingRepository.kt
+│       └── ViewerPreferences.kt
 └── ui/
     ├── theme/
+    │   ├── Color.kt
+    │   ├── Theme.kt
+    │   └── Type.kt
     └── viewer/
         ├── ImageViewerScreen.kt
         ├── ImageViewerViewModel.kt
+        ├── ViewerActions.kt
         └── components/
+            ├── AlbumsSheet.kt
+            ├── ColorAdjustOverlay.kt
             ├── CommonComponents.kt
             ├── CompareControlBar.kt
+            ├── GalleryDialogs.kt
             ├── ImageCompressDialog.kt
             ├── ImageDetailsSheet.kt
             ├── LassoCropOverlay.kt
             ├── PrivacyMarkupOverlay.kt
+            ├── ShapeCropGeometry.kt
             ├── ShapeCropOverlay.kt
             ├── ThemeSettingsDialog.kt
             ├── ThumbnailStrip.kt

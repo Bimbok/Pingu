@@ -12,11 +12,17 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Slideshow
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -38,6 +44,14 @@ import androidx.compose.ui.unit.dp
 fun ViewerTopBar(
     visible: Boolean,
     title: String,
+    isFavorite: Boolean,
+    canFavorite: Boolean,
+    onFavoriteToggle: () -> Unit,
+    showFavoritesOnly: Boolean,
+    onFavoritesOnlyToggle: () -> Unit,
+    isAlbumFiltered: Boolean,
+    onAlbumsClick: () -> Unit,
+    onSortClick: () -> Unit,
     onThemeClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
@@ -80,6 +94,21 @@ fun ViewerTopBar(
                 )
 
                 ViewerIconButton(
+                    icon = Icons.Default.FolderOpen,
+                    contentDescription = "Albums",
+                    onClick = onAlbumsClick,
+                    tint = if (isAlbumFiltered) MaterialTheme.colorScheme.primary else Color.White
+                )
+
+                ViewerIconButton(
+                    icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    onClick = onFavoriteToggle,
+                    enabled = canFavorite,
+                    tint = if (isFavorite) Color(0xFFFF4D6D) else Color.White
+                )
+
+                ViewerIconButton(
                     icon = Icons.Default.Palette,
                     contentDescription = "Theme Settings",
                     onClick = onThemeClick
@@ -89,6 +118,10 @@ fun ViewerTopBar(
                     expanded = menuExpanded,
                     onDismiss = { menuExpanded = false },
                     onMenuClick = { menuExpanded = true },
+                    showFavoritesOnly = showFavoritesOnly,
+                    onFavoritesOnlyToggle = onFavoritesOnlyToggle,
+                    onAlbumsClick = onAlbumsClick,
+                    onSortClick = onSortClick,
                     onSlideshowToggle = onSlideshowToggle,
                     isSlideshowActive = isSlideshowActive,
                     onSetAsWallpaper = onSetAsWallpaper,
@@ -106,6 +139,10 @@ private fun BoxMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onMenuClick: () -> Unit,
+    showFavoritesOnly: Boolean,
+    onFavoritesOnlyToggle: () -> Unit,
+    onAlbumsClick: () -> Unit,
+    onSortClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
     onSetAsWallpaper: () -> Unit,
@@ -136,11 +173,55 @@ private fun BoxMenu(
             )
 
             DropdownMenuItem(
+                text = { Text("Albums") },
+                leadingIcon = {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null)
+                },
+                onClick = {
+                    onDismiss()
+                    onAlbumsClick()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Favorites Only") },
+                leadingIcon = {
+                    Icon(
+                        imageVector = if (showFavoritesOnly) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                        contentDescription = null
+                    )
+                },
+                trailingIcon = if (showFavoritesOnly) {
+                    { Icon(Icons.Default.Check, contentDescription = null) }
+                } else {
+                    null
+                },
+                onClick = {
+                    onDismiss()
+                    onFavoritesOnlyToggle()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Sort Gallery") },
+                leadingIcon = {
+                    Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = null)
+                },
+                onClick = {
+                    onDismiss()
+                    onSortClick()
+                }
+            )
+
+            DropdownMenuItem(
                 text = {
-                    Text(if (isSlideshowActive) "Stop Slideshow" else "Start Slideshow")
+                    Text(if (isSlideshowActive) "Stop Slideshow" else "Slideshow")
                 },
                 leadingIcon = {
-                    Icon(Icons.Default.Slideshow, contentDescription = null)
+                    Icon(
+                        imageVector = if (isSlideshowActive) Icons.Default.Stop else Icons.Default.Slideshow,
+                        contentDescription = null
+                    )
                 },
                 onClick = {
                     onDismiss()

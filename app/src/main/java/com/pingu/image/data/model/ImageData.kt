@@ -15,6 +15,44 @@ data class ImageData(
     val dateTakenEpoch: Long = 0L
 )
 
+data class ExportedImage(
+    val uri: Uri,
+    val mimeType: String
+)
+
+enum class GallerySortOrder(val label: String) {
+    NEWEST_FIRST("Newest first"),
+    OLDEST_FIRST("Oldest first"),
+    FILENAME("Filename")
+}
+
+data class SlideshowConfig(
+    val intervalSeconds: Int = 3,
+    val shuffle: Boolean = false,
+    val repeat: Boolean = true
+) {
+    companion object {
+        val INTERVAL_CHOICES = listOf(2, 3, 5, 10)
+    }
+}
+
+data class ImageAlbum(
+    val bucketId: String?,
+    val name: String,
+    val imageCount: Int,
+    val coverUri: Uri?
+)
+
+enum class ExportImageFormat(
+    val label: String,
+    val extension: String,
+    val mimeType: String
+) {
+    JPEG("JPEG", "jpg", "image/jpeg"),
+    PNG("PNG", "png", "image/png"),
+    WEBP("WebP", "webp", "image/webp")
+}
+
 /**
  * Comprehensive EXIF and File Metadata extracted from an image.
  */

@@ -18,11 +18,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -49,6 +51,7 @@ fun ThumbnailStrip(
     visible: Boolean,
     recentImages: List<ImageData>,
     selectedUri: Uri?,
+    favoriteUris: Set<String> = emptySet(),
     isLoadingMore: Boolean,
     hasMoreImages: Boolean,
     loadThumbnail: suspend (Uri) -> Bitmap?,
@@ -109,6 +112,7 @@ fun ThumbnailStrip(
                 ThumbnailItem(
                     uri = image.uri,
                     isSelected = isSelected,
+                    isFavorite = image.uri.toString() in favoriteUris,
                     loadThumbnail = loadThumbnail,
                     onClick = { onImageSelect(image.uri) }
                 )
@@ -136,6 +140,7 @@ fun ThumbnailStrip(
 private fun ThumbnailItem(
     uri: Uri,
     isSelected: Boolean,
+    isFavorite: Boolean,
     loadThumbnail: suspend (Uri) -> Bitmap?,
     onClick: () -> Unit
 ) {
@@ -171,6 +176,18 @@ private fun ThumbnailItem(
                 contentDescription = null,
                 tint = Color.White.copy(alpha = 0.5f),
                 modifier = Modifier.size(24.dp)
+            )
+        }
+
+        if (isFavorite) {
+            Icon(
+                imageVector = Icons.Default.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF4D6D),
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(4.dp)
+                    .size(14.dp)
             )
         }
     }

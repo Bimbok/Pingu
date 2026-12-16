@@ -6,6 +6,9 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
 import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PorterDuff
@@ -18,9 +21,15 @@ import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
 import androidx.compose.ui.geometry.Offset
+import androidx.core.content.FileProvider
+import androidx.exifinterface.media.ExifInterface
+import com.pingu.image.data.model.ExportImageFormat
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
 import java.io.OutputStream
 
 enum class CompressionLevel {
@@ -41,26 +50,29 @@ data class MarkupStroke(
 class ImageProcessingRepository(private val context: Context) {
 
     /**
-     * Compresses bitmap according to specified quality percentage (10..100) and scale ratio (0.25..1.0).
-     * Returns Pair<CompressedByteArray, PreviewBitmap>
+     * Compresses and resizes [bitmap] to [targetWidth] x [targetHeight] using [format] and [qualityPercent].
+     * Returns Pair<EncodedByteArray, PreviewBitmap>.
      */
     suspend fun compressImage(
         bitmap: Bitmap,
         qualityPercent: Int,
-        scaleRatio: Float = 1.0f
+        targetWidth: Int = bitmap.width,
+        targetHeight: Int = bitmap.height,
+        format: ExportImageFormat = ExportImageFormat.JPEG
     ): Pair<ByteArray, Bitmap> = withContext(Dispatchers.IO) {
-        val targetWidth = (bitmap.width * scaleRatio).toInt().coerceAtLeast(1)
-        val targetHeight = (bitmap.height * scaleRatio).toInt().coerceAtLeast(1)
+        val safeW = targetWidth.coerceAtLeast(1)
+        val safeH = targetHeight.coerceAtLeast(1)
 
-        val scaledBitmap = if (targetWidth != bitmap.width || targetHeight != bitmap.height) {
-            Bitmap.createScaledBitmap(bitmap, targetWidth, targetHeight, true)
+        val scaledBitmap = if (safeW != bitmap.width || safeH != bitmap.height) {
+            Bitmap.createScaledBitmap(bitmap, safeW, safeH, true)
         } else {
             bitmap
         }
 
         val outputStream = ByteArrayOutputStream()
-        val format = Bitmap.CompressFormat.JPEG
-        scaledBitmap.compress(format, qualityPercent.coerceIn(5, 100), outputStream)
+        val compressFormat = toAndroidCompressFormat(format)
+        val safeQuality = if (format == ExportImageFormat.PNG) 100 else qualityPercent.coerceIn(5, 100)
+        scaledBitmap.compress(compressFormat, safeQuality, outputStream)
         val bytes = outputStream.toByteArray()
 
         val previewBitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -71,6 +83,33 @@ class ImageProcessingRepository(private val context: Context) {
         }
 
         Pair(bytes, previewBitmap)
+    }
+
+    /**
+     * Applies brightness (-1..1), contrast (0.2..2), and saturation (0..2) onto a new bitmap.
+     */
+    suspend fun applyColorAdjustments(
+        bitmap: Bitmap,
+        brightness: Float,
+        contrast: Float,
+        saturation: Float
+    ): Bitmap = withContext(Dispatchers.Default) {
+        if (brightness == 0f && contrast == 1f && saturation == 1f) {
+            return@withContext bitmap
+        }
+        val output = Bitmap.createBitmap(
+            bitmap.width,
+            bitmap.height,
+            bitmap.config ?: Bitmap.Config.ARGB_8888
+        )
+        val canvas = Canvas(output)
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            colorFilter = ColorMatrixColorFilter(
+                ColorMatrix(buildColorAdjustMatrix(brightness, contrast, saturation))
+            )
+        }
+        canvas.drawBitmap(bitmap, 0f, 0f, paint)
+        output
     }
 
     /**
@@ -170,18 +209,83 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
-     * Saves bitmap directly to device Pictures/Pingu gallery.
+     * Applies viewer transformations only when exporting, avoiding bitmap copies while browsing.
+     */
+    suspend fun applyExportTransformations(
+        bitmap: Bitmap,
+        rotationDegrees: Float,
+        flipHorizontal: Boolean,
+        flipVertical: Boolean
+    ): Bitmap = withContext(Dispatchers.Default) {
+        val normalizedRotation = ((rotationDegrees % 360f) + 360f) % 360f
+        if (normalizedRotation == 0f && !flipHorizontal && !flipVertical) {
+            return@withContext bitmap
+        }
+
+        val matrix = Matrix()
+        if (flipHorizontal || flipVertical) {
+            matrix.postScale(
+                if (flipHorizontal) -1f else 1f,
+                if (flipVertical) -1f else 1f
+            )
+        }
+        if (normalizedRotation != 0f) {
+            matrix.postRotate(normalizedRotation)
+        }
+        Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true)
+    }
+
+    /**
+     * Writes an edited bitmap to a private cache file that can be shared through FileProvider.
+     */
+    suspend fun cacheBitmapForSharing(bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
+        val directory = File(context.cacheDir, SHARED_IMAGE_DIRECTORY)
+        if ((!directory.exists() && !directory.mkdirs()) || !directory.isDirectory) {
+            return@withContext null
+        }
+
+        val now = System.currentTimeMillis()
+        directory.listFiles()?.forEach { file ->
+            if (file.isFile && now - file.lastModified() > SHARED_IMAGE_MAX_AGE_MS) {
+                file.delete()
+            }
+        }
+
+        val outputFile = File(directory, "Pingu_$now.jpg")
+        try {
+            FileOutputStream(outputFile).use { output ->
+                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                    throw IOException("Could not encode image")
+                }
+            }
+            FileProvider.getUriForFile(
+                context,
+                "${context.packageName}.fileprovider",
+                outputFile
+            )
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            outputFile.delete()
+            null
+        }
+    }
+
+    /**
+     * Saves bitmap directly to device Pictures/Pingu gallery in [format].
+     * When [stripExif] is false and [sourceUri] is provided, preserves EXIF/GPS attributes when supported.
      */
     suspend fun saveBitmapToGallery(
         bitmap: Bitmap,
         fileName: String,
-        format: Bitmap.CompressFormat = Bitmap.CompressFormat.JPEG,
-        quality: Int = 95
+        format: ExportImageFormat = ExportImageFormat.JPEG,
+        quality: Int = 95,
+        stripExif: Boolean = true,
+        sourceUri: Uri? = null
     ): Uri? = withContext(Dispatchers.IO) {
         val resolver = context.contentResolver
         val contentValues = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileName.jpg")
-            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.DISPLAY_NAME, "$fileName.${format.extension}")
+            put(MediaStore.MediaColumns.MIME_TYPE, format.mimeType)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Pingu")
                 put(MediaStore.MediaColumns.IS_PENDING, 1)
@@ -197,8 +301,15 @@ class ImageProcessingRepository(private val context: Context) {
         val uri = resolver.insert(collectionUri, contentValues) ?: return@withContext null
 
         try {
-            resolver.openOutputStream(uri)?.use { os: OutputStream ->
-                bitmap.compress(format, quality, os)
+            val compressFormat = toAndroidCompressFormat(format)
+            val safeQuality = if (format == ExportImageFormat.PNG) 100 else quality.coerceIn(5, 100)
+            val saved = resolver.openOutputStream(uri)?.use { os: OutputStream ->
+                bitmap.compress(compressFormat, safeQuality, os)
+            } == true
+            if (!saved) throw IOException("Could not encode image")
+
+            if (!stripExif && sourceUri != null && format != ExportImageFormat.PNG) {
+                copyExifMetadata(sourceUri, uri)
             }
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -213,6 +324,43 @@ class ImageProcessingRepository(private val context: Context) {
             null
         }
     }
+
+    private fun copyExifMetadata(sourceUri: Uri, targetUri: Uri) {
+        try {
+            val sourceExif = context.contentResolver.openInputStream(sourceUri)?.use { stream ->
+                ExifInterface(stream)
+            } ?: return
+
+            context.contentResolver.openFileDescriptor(targetUri, "rw")?.use { pfd ->
+                val targetExif = ExifInterface(pfd.fileDescriptor)
+                var copiedAny = false
+                for (tag in PRESERVED_EXIF_TAGS) {
+                    val value = sourceExif.getAttribute(tag)
+                    if (!value.isNullOrEmpty()) {
+                        targetExif.setAttribute(tag, value)
+                        copiedAny = true
+                    }
+                }
+                if (copiedAny) {
+                    targetExif.saveAttributes()
+                }
+            }
+        } catch (_: Throwable) {
+            // Skip if target format or filesystem does not support EXIF writing
+        }
+    }
+
+    private fun toAndroidCompressFormat(format: ExportImageFormat): Bitmap.CompressFormat =
+        when (format) {
+            ExportImageFormat.JPEG -> Bitmap.CompressFormat.JPEG
+            ExportImageFormat.PNG -> Bitmap.CompressFormat.PNG
+            ExportImageFormat.WEBP -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Bitmap.CompressFormat.WEBP_LOSSY
+            } else {
+                @Suppress("DEPRECATION")
+                Bitmap.CompressFormat.WEBP
+            }
+        }
 
     /**
      * Generates a smooth blurred copy of [source] using fast downscale + tiny box-blur + upscale.
@@ -349,6 +497,30 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     companion object {
+        private const val SHARED_IMAGE_DIRECTORY = "shared_images"
+        private const val SHARED_IMAGE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+        @Suppress("DEPRECATION")
+        private val PRESERVED_EXIF_TAGS = arrayOf(
+            ExifInterface.TAG_MAKE,
+            ExifInterface.TAG_MODEL,
+            ExifInterface.TAG_DATETIME,
+            ExifInterface.TAG_DATETIME_ORIGINAL,
+            ExifInterface.TAG_F_NUMBER,
+            ExifInterface.TAG_EXPOSURE_TIME,
+            ExifInterface.TAG_ISO_SPEED_RATINGS,
+            ExifInterface.TAG_FOCAL_LENGTH,
+            ExifInterface.TAG_FLASH,
+            ExifInterface.TAG_GPS_LATITUDE,
+            ExifInterface.TAG_GPS_LATITUDE_REF,
+            ExifInterface.TAG_GPS_LONGITUDE,
+            ExifInterface.TAG_GPS_LONGITUDE_REF,
+            ExifInterface.TAG_GPS_ALTITUDE,
+            ExifInterface.TAG_GPS_ALTITUDE_REF,
+            ExifInterface.TAG_GPS_TIMESTAMP,
+            ExifInterface.TAG_GPS_DATESTAMP
+        )
+
         fun drawMarkupStrokes(
             canvas: Canvas,
             width: Float,

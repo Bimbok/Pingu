@@ -24,6 +24,7 @@ import androidx.compose.material.icons.filled.Draw
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -58,6 +59,7 @@ fun ToolsMenuSheet(
     onShapeCropClick: () -> Unit,
     onLassoCropClick: () -> Unit,
     onMarkupClick: () -> Unit,
+    onAdjustClick: () -> Unit,
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
@@ -70,6 +72,7 @@ fun ToolsMenuSheet(
 ) {
     val tools = listOf(
         ToolItem("markup", "Blur / Markup", Icons.Default.BlurOn, true, onMarkupClick),
+        ToolItem("adjust", "Adjust", Icons.Default.Tune, true, onAdjustClick),
         ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, true, onShapeCropClick),
         ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, true, onLassoCropClick),
         ToolItem("compress", "Compress", Icons.Default.Compress, true, onCompressClick),

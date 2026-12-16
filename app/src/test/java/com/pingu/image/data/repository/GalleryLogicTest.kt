@@ -1,0 +1,229 @@
+package com.pingu.image.data.repository
+
+import com.pingu.image.data.model.ExportImageFormat
+import com.pingu.image.data.model.GallerySortOrder
+import com.pingu.image.data.model.SlideshowConfig
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import kotlin.random.Random
+
+class GalleryLogicTest {
+
+    private data class TestItem(
+        val id: String,
+        val name: String,
+        val dateEpoch: Long
+    )
+
+    private val sampleItems = listOf(
+        TestItem(id = "1", name = "zebra.jpg", dateEpoch = 100L),
+        TestItem(id = "2", name = "Alpha.png", dateEpoch = 300L),
+        TestItem(id = "3", name = "beta.jpg", dateEpoch = 200L)
+    )
+
+    @Test
+    fun `sortGalleryItems orders newest first`() {
+        val sorted = sortGalleryItems(
+            items = sampleItems,
+            sortOrder = GallerySortOrder.NEWEST_FIRST,
+            dateSelector = { it.dateEpoch },
+            nameSelector = { it.name },
+            keySelector = { it.id }
+        )
+        assertEquals(listOf("2", "3", "1"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `sortGalleryItems orders oldest first`() {
+        val sorted = sortGalleryItems(
+            items = sampleItems,
+            sortOrder = GallerySortOrder.OLDEST_FIRST,
+            dateSelector = { it.dateEpoch },
+            nameSelector = { it.name },
+            keySelector = { it.id }
+        )
+        assertEquals(listOf("1", "3", "2"), sorted.map { it.id })
+    }
+
+    @Test
+    fun `sortGalleryItems orders by filename case-insensitively`() {
+        val sorted = sortGalleryItems(
+            items = sampleItems,
+            sortOrder = GallerySortOrder.FILENAME,
+            dateSelector = { it.dateEpoch },
+            nameSelector = { it.name },
+            keySelector = { it.id }
+        )
+        assertEquals(listOf("Alpha.png", "beta.jpg", "zebra.jpg"), sorted.map { it.name })
+    }
+
+    @Test
+    fun `sequential slideshow with repeat wraps to start`() {
+        val items = listOf("a", "b", "c")
+        val step1 = selectNextSlideshowItem(items, "a", emptySet(), shuffle = false, repeat = true)
+        assertEquals("b", step1.nextItem)
+        assertFalse(step1.shouldStop)
+
+        val step2 = selectNextSlideshowItem(items, "c", emptySet(), shuffle = false, repeat = true)
+        assertEquals("a", step2.nextItem)
+        assertFalse(step2.shouldStop)
+    }
+
+    @Test
+    fun `sequential slideshow without repeat stops after last item`() {
+        val items = listOf("a", "b", "c")
+        val step = selectNextSlideshowItem(items, "c", emptySet(), shuffle = false, repeat = false)
+        assertNull(step.nextItem)
+        assertTrue(step.shouldStop)
+    }
+
+    @Test
+    fun `shuffle slideshow without repeat visits all items once then stops`() {
+        val items = listOf("a", "b", "c", "d")
+        val random = Random(42)
+        val seen = mutableListOf("a")
+        var current: String? = "a"
+        var visited = emptySet<String>()
+
+        while (true) {
+            val step = selectNextSlideshowItem(
+                items = items,
+                currentItem = current,
+                visitedItems = visited,
+                shuffle = true,
+                repeat = false,
+                random = random
+            )
+            if (step.shouldStop) break
+            current = step.nextItem!!
+            visited = step.updatedVisited
+            seen.add(current)
+        }
+
+        assertEquals(items.toSet(), seen.toSet())
+        assertEquals(items.size, seen.size)
+    }
+
+    @Test
+    fun `shuffle slideshow with repeat continues without immediate duplicate`() {
+        val items = listOf("a", "b", "c")
+        val random = Random(7)
+        var current = "a"
+        var visited = emptySet<String>()
+
+        repeat(10) {
+            val step = selectNextSlideshowItem(
+                items = items,
+                currentItem = current,
+                visitedItems = visited,
+                shuffle = true,
+                repeat = true,
+                random = random
+            )
+            assertFalse(step.shouldStop)
+            assertNotEquals(current, step.nextItem)
+            current = step.nextItem!!
+            visited = step.updatedVisited
+        }
+    }
+
+    @Test
+    fun `single item slideshow respects repeat flag`() {
+        val repeatStep = selectNextSlideshowItem(listOf("only"), "only", emptySet(), shuffle = true, repeat = true)
+        assertEquals("only", repeatStep.nextItem)
+        assertFalse(repeatStep.shouldStop)
+
+        val stopStep = selectNextSlideshowItem(listOf("only"), "only", emptySet(), shuffle = false, repeat = false)
+        assertNull(stopStep.nextItem)
+        assertTrue(stopStep.shouldStop)
+    }
+
+    @Test
+    fun `empty list stops slideshow`() {
+        val step = selectNextSlideshowItem(emptyList<String>(), null, emptySet(), shuffle = false, repeat = true)
+        assertNull(step.nextItem)
+        assertTrue(step.shouldStop)
+    }
+
+    @Test
+    fun `slideshow intervals match required choices`() {
+        assertEquals(listOf(2, 3, 5, 10), SlideshowConfig.INTERVAL_CHOICES)
+    }
+
+    @Test
+    fun `buildColorAdjustMatrix returns identity when neutral`() {
+        val m = buildColorAdjustMatrix(brightness = 0f, contrast = 1f, saturation = 1f)
+        val identity = floatArrayOf(
+            1f, 0f, 0f, 0f, 0f,
+            0f, 1f, 0f, 0f, 0f,
+            0f, 0f, 1f, 0f, 0f,
+            0f, 0f, 0f, 1f, 0f
+        )
+        assertEquals(20, m.size)
+        for (i in m.indices) {
+            assertEquals(identity[i], m[i], 0.0001f)
+        }
+    }
+
+    @Test
+    fun `buildColorAdjustMatrix applies brightness offset and grayscale at zero saturation`() {
+        val m = buildColorAdjustMatrix(brightness = 0.5f, contrast = 1f, saturation = 0f)
+        assertEquals(0.213f, m[0], 0.0001f)
+        assertEquals(0.715f, m[1], 0.0001f)
+        assertEquals(0.072f, m[2], 0.0001f)
+        assertEquals(50f, m[4], 0.0001f)
+        assertEquals(50f, m[9], 0.0001f)
+        assertEquals(50f, m[14], 0.0001f)
+    }
+
+    @Test
+    fun `calculateResizedDimensions preserves aspect when locked`() {
+        val (w1, h1) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 800,
+            desiredHeight = 999,
+            lockAspect = true,
+            widthChanged = true
+        )
+        assertEquals(800, w1)
+        assertEquals(400, h1)
+
+        val (w2, h2) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 999,
+            desiredHeight = 600,
+            lockAspect = true,
+            widthChanged = false
+        )
+        assertEquals(1200, w2)
+        assertEquals(600, h2)
+    }
+
+    @Test
+    fun `calculateResizedDimensions allows exact free dimensions when unlocked`() {
+        val (w, h) = calculateResizedDimensions(
+            srcWidth = 2000,
+            srcHeight = 1000,
+            desiredWidth = 512,
+            desiredHeight = 512,
+            lockAspect = false,
+            widthChanged = true
+        )
+        assertEquals(512, w)
+        assertEquals(512, h)
+    }
+
+    @Test
+    fun `export formats cover jpeg png and webp`() {
+        assertEquals(
+            listOf(ExportImageFormat.JPEG, ExportImageFormat.PNG, ExportImageFormat.WEBP),
+            ExportImageFormat.entries
+        )
+    }
+}

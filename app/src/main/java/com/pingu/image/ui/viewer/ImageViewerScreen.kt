@@ -1,20 +1,16 @@
 package com.pingu.image.ui.viewer
 
 import android.Manifest
-import android.app.Activity
-import android.app.RecoverableSecurityException
-import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
-import android.provider.MediaStore
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -32,9 +29,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -45,19 +44,24 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.pingu.image.ui.viewer.components.AlbumsSheet
+import com.pingu.image.ui.viewer.components.ColorAdjustOverlay
 import com.pingu.image.ui.viewer.components.CompareControlBar
+import com.pingu.image.ui.viewer.components.GallerySortDialog
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
 import com.pingu.image.ui.viewer.components.LassoCropOverlay
 import com.pingu.image.ui.viewer.components.OverlayBannerPill
 import com.pingu.image.ui.viewer.components.PrivacyMarkupOverlay
 import com.pingu.image.ui.viewer.components.ShapeCropOverlay
+import com.pingu.image.ui.viewer.components.SlideshowSettingsDialog
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
 import com.pingu.image.ui.viewer.components.ThumbnailStrip
 import com.pingu.image.ui.viewer.components.ToolsMenuSheet
 import com.pingu.image.ui.viewer.components.ViewerBottomBar
 import com.pingu.image.ui.viewer.components.ViewerTopBar
 import com.pingu.image.ui.viewer.components.ZoomableImageContainer
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -71,7 +75,8 @@ fun ImageViewerScreen(
 
     var isLongPressComparing by remember { mutableStateOf(false) }
     var isHoldCompareButtonPressed by remember { mutableStateOf(false) }
-    var pendingDeleteUri by remember { mutableStateOf<Uri?>(null) }
+    var isPreparingImageAction by remember { mutableStateOf(false) }
+    val imageActionScope = rememberCoroutineScope()
 
     LaunchedEffect(uiState.toastMessage) {
         uiState.toastMessage?.let {
@@ -83,6 +88,35 @@ fun ImageViewerScreen(
     LaunchedEffect(initialUri) {
         if (initialUri != null) {
             viewModel.selectImage(initialUri)
+        }
+    }
+
+    val launchEditedImageAction: (String, String, String) -> Unit = { action, chooserTitle, errorMessage ->
+        if (!isPreparingImageAction) {
+            if (uiState.bitmap == null) {
+                Toast.makeText(context, "No image selected", Toast.LENGTH_SHORT).show()
+            } else {
+                isPreparingImageAction = true
+                imageActionScope.launch {
+                    try {
+                        val exportedImage = viewModel.prepareImageForExternalUse()
+                        if (exportedImage == null) {
+                            Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
+                        } else {
+                            launchImageAction(
+                                context = context,
+                                uri = exportedImage.uri,
+                                mimeType = exportedImage.mimeType,
+                                action = action,
+                                chooserTitle = chooserTitle,
+                                errorMessage = errorMessage
+                            )
+                        }
+                    } finally {
+                        isPreparingImageAction = false
+                    }
+                }
+            }
         }
     }
 
@@ -98,69 +132,10 @@ fun ImageViewerScreen(
         )
     }
 
-    val deleteLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.StartIntentSenderForResult()
-    ) { result ->
-        val uriToDelete = pendingDeleteUri
-        pendingDeleteUri = null
-        if (result.resultCode == Activity.RESULT_OK && uriToDelete != null) {
-            if (Build.VERSION.SDK_INT == Build.VERSION_CODES.Q) {
-                try {
-                    val deletedRows = context.contentResolver.delete(uriToDelete, null, null)
-                    if (deletedRows > 0) {
-                        viewModel.onImageDeleted(uriToDelete)
-                    } else {
-                        Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                    }
-                } catch (_: Throwable) {
-                    Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                }
-            } else {
-                viewModel.onImageDeleted(uriToDelete)
-            }
-        }
-    }
-
-    val requestDeleteImage: (Uri) -> Unit = { uri ->
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            try {
-                val pendingIntent = MediaStore.createDeleteRequest(
-                    context.contentResolver,
-                    listOf(uri)
-                )
-                pendingDeleteUri = uri
-                deleteLauncher.launch(
-                    IntentSenderRequest.Builder(pendingIntent.intentSender).build()
-                )
-            } catch (_: Throwable) {
-                Toast.makeText(context, "Cannot delete this image", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            try {
-                val deletedRows = context.contentResolver.delete(uri, null, null)
-                if (deletedRows > 0) {
-                    viewModel.onImageDeleted(uri)
-                } else {
-                    Toast.makeText(context, "Could not delete image", Toast.LENGTH_SHORT).show()
-                }
-            } catch (securityException: SecurityException) {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
-                    securityException is RecoverableSecurityException
-                ) {
-                    pendingDeleteUri = uri
-                    deleteLauncher.launch(
-                        IntentSenderRequest.Builder(
-                            securityException.userAction.actionIntent.intentSender
-                        ).build()
-                    )
-                } else {
-                    Toast.makeText(context, "Permission denied to delete image", Toast.LENGTH_SHORT).show()
-                }
-            } catch (_: Throwable) {
-                Toast.makeText(context, "Cannot delete this image", Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
+    val requestDeleteImage = rememberImageDeleteRequester(
+        context = context,
+        onDeleted = viewModel::onImageDeleted
+    )
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -183,8 +158,9 @@ fun ImageViewerScreen(
 
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val albumsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditOverlayActive =
-        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive
+        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive || uiState.isColorAdjustActive
     val isShowingOriginal =
         (isLongPressComparing || isHoldCompareButtonPressed) && uiState.canUndo && uiState.originalBitmap != null
 
@@ -212,16 +188,46 @@ fun ImageViewerScreen(
                         .statusBarsPadding()
                         .padding(top = 68.dp)
                 )
+            } else if (uiState.isSlideshowActive && uiState.isHudVisible && !isEditOverlayActive) {
+                OverlayBannerPill(
+                    text = "Slideshow • ${uiState.slideshowConfig.intervalSeconds}s • Tap to stop",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp)
+                        .clickable { viewModel.stopSlideshow() }
+                )
+            } else if (uiState.selectedAlbumName != null && uiState.isHudVisible && !isEditOverlayActive) {
+                OverlayBannerPill(
+                    text = "${uiState.selectedAlbumName} • Tap for all",
+                    containerColor = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.92f),
+                    contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .statusBarsPadding()
+                        .padding(top = 68.dp)
+                        .clickable { viewModel.clearAlbumFilter() }
+                )
             }
 
             ViewerTopBar(
                 visible = uiState.isHudVisible && !isEditOverlayActive,
                 title = uiState.metadata?.fileName ?: "",
+                isFavorite = uiState.isCurrentImageFavorite,
+                canFavorite = uiState.selectedUri != null,
+                onFavoriteToggle = { viewModel.toggleFavorite() },
+                showFavoritesOnly = uiState.showFavoritesOnly,
+                onFavoritesOnlyToggle = { viewModel.toggleFavoritesOnly() },
+                isAlbumFiltered = uiState.selectedAlbumBucketId != null,
+                onAlbumsClick = { viewModel.openAlbumsSheet() },
+                onSortClick = { viewModel.setSortDialogVisible(true) },
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
                 isSlideshowActive = uiState.isSlideshowActive,
                 onSetAsWallpaper = {
-                    launchImageAction(context, uiState.selectedUri, Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
+                    launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                 },
                 onPickImageClick = openPhotoPicker,
                 canDelete = uiState.selectedUri != null,
@@ -255,6 +261,7 @@ fun ImageViewerScreen(
                     visible = uiState.isHudVisible && !isEditOverlayActive,
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
+                    favoriteUris = uiState.favoriteUris,
                     isLoadingMore = uiState.isLoadingMoreImages,
                     hasMoreImages = uiState.hasMoreImages,
                     loadThumbnail = viewModel::loadThumbnail,
@@ -281,19 +288,20 @@ fun ImageViewerScreen(
                     onShapeCropClick = { viewModel.setShapeCropActive(true) },
                     onLassoCropClick = { viewModel.setLassoCropActive(true) },
                     onMarkupClick = { viewModel.setMarkupActive(true) },
+                    onAdjustClick = { viewModel.setColorAdjustActive(true) },
                     onUndoClick = { viewModel.undo() },
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
                     onRotateClick = { viewModel.rotateRight() },
                     onInfoClick = { viewModel.setDetailsSheetVisible(true) },
                     onShareClick = {
-                        launchImageAction(context, uiState.selectedUri, Intent.ACTION_SEND, "Share Image via", "Could not share image")
+                        launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
                     },
                     onSaveClick = {
                         uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
                     },
                     onWallpaperClick = {
-                        launchImageAction(context, uiState.selectedUri, Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
+                        launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                     },
                     onDismissRequest = { viewModel.setToolsSheetVisible(false) }
                 )
@@ -304,13 +312,30 @@ fun ImageViewerScreen(
                     bitmap = uiState.bitmap,
                     repository = viewModel.processingRepository,
                     originalSizeBytes = uiState.metadata?.fileSizeBytes ?: 0L,
-                    onApplyCompressed = { newBmp, _ ->
-                        viewModel.applyNewBitmap(newBmp, "Compressed Image Applied")
+                    onApplyCompressed = { newBmp ->
+                        viewModel.applyNewBitmap(newBmp, "Export Resize Applied")
                     },
-                    onSaveToGallery = { newBmp, _ ->
-                        viewModel.saveBitmapToGallery(newBmp)
+                    onSaveToGallery = { newBmp, format, quality, stripExif ->
+                        viewModel.saveBitmapToGallery(
+                            bitmap = newBmp,
+                            format = format,
+                            quality = quality,
+                            stripExif = stripExif
+                        )
                     },
                     onDismissRequest = { viewModel.setCompressDialogVisible(false) }
+                )
+            }
+
+            if (uiState.isAlbumsSheetVisible) {
+                AlbumsSheet(
+                    sheetState = albumsSheetState,
+                    albums = uiState.albums,
+                    isLoading = uiState.isLoadingAlbums,
+                    selectedBucketId = uiState.selectedAlbumBucketId,
+                    loadThumbnail = viewModel::loadThumbnail,
+                    onAlbumSelected = { viewModel.selectAlbum(it) },
+                    onDismissRequest = { viewModel.closeAlbumsSheet() }
                 )
             }
 
@@ -330,6 +355,28 @@ fun ImageViewerScreen(
                     onDynamicColorToggle = { viewModel.setDynamicColorEnabled(it) },
                     onDismissRequest = { viewModel.setThemeDialogVisible(false) }
                 )
+            }
+
+            if (uiState.isSlideshowDialogVisible) {
+                SlideshowSettingsDialog(
+                    initialConfig = uiState.slideshowConfig,
+                    onStartSlideshow = { intervalSeconds, shuffle, repeat ->
+                        viewModel.startSlideshowWithConfig(intervalSeconds, shuffle, repeat)
+                    },
+                    onDismissRequest = { viewModel.setSlideshowDialogVisible(false) }
+                )
+            }
+
+            if (uiState.isSortDialogVisible) {
+                GallerySortDialog(
+                    currentSortOrder = uiState.sortOrder,
+                    onSortOrderSelected = { viewModel.setSortOrder(it) },
+                    onDismissRequest = { viewModel.setSortDialogVisible(false) }
+                )
+            }
+
+            if (isPreparingImageAction) {
+                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
             }
         }
     }
@@ -369,6 +416,14 @@ private fun ViewerCanvasContent(
                 onCancel = { viewModel.setMarkupActive(false) }
             )
         }
+        uiState.isColorAdjustActive && activeBitmap != null -> {
+            ColorAdjustOverlay(
+                bitmap = activeBitmap,
+                repository = viewModel.processingRepository,
+                onAdjustApplied = { viewModel.applyNewBitmap(it, "Adjustments Applied") },
+                onCancel = { viewModel.setColorAdjustActive(false) }
+            )
+        }
         else -> {
             val pagerUris = remember(uiState.recentImages, uiState.selectedUri) {
                 val recents = uiState.recentImages.map { it.uri }
@@ -393,136 +448,112 @@ private fun ViewerCanvasContent(
                     onComparingChange = onComparingChange
                 )
             } else {
-                val pagerState = rememberPagerState(
-                    initialPage = pagerUris.indexOf(uiState.selectedUri).coerceAtLeast(0),
-                    pageCount = { pagerUris.size }
-                )
-                var zoomedPageUri by remember { mutableStateOf<Uri?>(null) }
-                var isProgrammaticScroll by remember { mutableStateOf(false) }
-                val isZoomed = zoomedPageUri == uiState.selectedUri
+                key(uiState.sortOrder, uiState.showFavoritesOnly, uiState.selectedAlbumBucketId) {
+                    val pagerState = rememberPagerState(
+                        initialPage = pagerUris.indexOf(uiState.selectedUri).coerceAtLeast(0),
+                        pageCount = { pagerUris.size }
+                    )
+                    var zoomedPageUri by remember { mutableStateOf<Uri?>(null) }
+                    var isProgrammaticScroll by remember { mutableStateOf(false) }
+                    val isZoomed = zoomedPageUri == uiState.selectedUri
 
-                val currentPagerUris by rememberUpdatedState(pagerUris)
-                val currentSelectedUri by rememberUpdatedState(uiState.selectedUri)
+                    val currentPagerUris by rememberUpdatedState(pagerUris)
+                    val currentSelectedUri by rememberUpdatedState(uiState.selectedUri)
 
-                LaunchedEffect(uiState.selectedUri, pagerUris) {
-                    val targetIndex = pagerUris.indexOf(uiState.selectedUri)
-                    if (targetIndex >= 0 &&
-                        (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex)
-                    ) {
-                        isProgrammaticScroll = true
-                        try {
-                            if (abs(pagerState.currentPage - targetIndex) == 1) {
-                                pagerState.animateScrollToPage(targetIndex)
-                            } else {
-                                pagerState.scrollToPage(targetIndex)
+                    LaunchedEffect(uiState.selectedUri, pagerUris) {
+                        val targetIndex = pagerUris.indexOf(uiState.selectedUri)
+                        if (targetIndex >= 0 &&
+                            (pagerState.currentPage != targetIndex || pagerState.settledPage != targetIndex)
+                        ) {
+                            isProgrammaticScroll = true
+                            try {
+                                if (abs(pagerState.currentPage - targetIndex) == 1) {
+                                    pagerState.animateScrollToPage(targetIndex)
+                                } else {
+                                    pagerState.scrollToPage(targetIndex)
+                                }
+                            } finally {
+                                isProgrammaticScroll = false
                             }
-                        } finally {
-                            isProgrammaticScroll = false
                         }
                     }
-                }
 
-                LaunchedEffect(pagerState) {
-                    snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
-                        .collect { (settled, scrolling) ->
-                            if (!scrolling && !isProgrammaticScroll) {
-                                val uri = currentPagerUris.getOrNull(settled)
-                                if (uri != null && uri != currentSelectedUri) {
-                                    viewModel.selectImage(uri)
+                    LaunchedEffect(pagerState) {
+                        snapshotFlow { pagerState.settledPage to pagerState.isScrollInProgress }
+                            .collect { (settled, scrolling) ->
+                                if (!scrolling && !isProgrammaticScroll) {
+                                    val uri = currentPagerUris.getOrNull(settled)
+                                    if (uri != null && uri != currentSelectedUri) {
+                                        viewModel.selectImage(uri)
+                                    }
                                 }
                             }
-                        }
-                }
-
-                LaunchedEffect(pagerState, pagerUris.size, uiState.hasMoreImages, uiState.isLoadingMoreImages) {
-                    snapshotFlow { pagerState.currentPage }
-                        .collect { page ->
-                            if (pagerUris.isNotEmpty() &&
-                                page >= pagerUris.size - 5 &&
-                                uiState.hasMoreImages &&
-                                !uiState.isLoadingMoreImages
-                            ) {
-                                viewModel.loadMoreImages()
-                            }
-                        }
-                }
-
-                HorizontalPager(
-                    state = pagerState,
-                    beyondViewportPageCount = 1,
-                    key = { index -> pagerUris[index].toString() },
-                    userScrollEnabled = !isZoomed && !isLongPressComparing && !isHoldCompareButtonPressed,
-                    modifier = Modifier.fillMaxSize()
-                ) { page ->
-                    val pageUri = pagerUris[page]
-                    val isSelectedPage = pageUri == uiState.selectedUri
-                    val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = pageUri) {
-                        value = viewModel.loadPreviewBitmap(pageUri)
                     }
 
-                    val pageBitmap = if (isSelectedPage) {
-                        uiState.bitmap ?: previewBitmap
-                    } else {
-                        previewBitmap
-                    }
-                    val pageIsLoading = if (isSelectedPage) {
-                        uiState.isLoading && uiState.bitmap == null && previewBitmap == null
-                    } else {
-                        previewBitmap == null
+                    LaunchedEffect(pagerState, pagerUris.size, uiState.hasMoreImages, uiState.isLoadingMoreImages) {
+                        snapshotFlow { pagerState.currentPage }
+                            .collect { page ->
+                                if (pagerUris.isNotEmpty() &&
+                                    page >= pagerUris.size - 5 &&
+                                    uiState.hasMoreImages &&
+                                    !uiState.isLoadingMoreImages
+                                ) {
+                                    viewModel.loadMoreImages()
+                                }
+                            }
                     }
 
-                    ZoomableImageContainer(
-                        bitmap = pageBitmap,
-                        isLoading = pageIsLoading,
-                        rotationDegrees = if (isSelectedPage) uiState.rotationDegrees else 0f,
-                        flipHorizontal = if (isSelectedPage) uiState.flipHorizontal else false,
-                        flipVertical = if (isSelectedPage) uiState.flipVertical else false,
-                        onTap = { viewModel.toggleHudVisibility() },
-                        compareBitmap = if (isSelectedPage && uiState.canUndo) uiState.originalBitmap else null,
-                        forceShowOriginal = isSelectedPage && isHoldCompareButtonPressed,
-                        onComparingChange = { comparing ->
-                            if (isSelectedPage) {
-                                onComparingChange(comparing)
-                            }
-                        },
-                        onZoomChange = { zoomed ->
-                            if (zoomed) {
-                                zoomedPageUri = pageUri
-                            } else if (zoomedPageUri == pageUri) {
-                                zoomedPageUri = null
+                    HorizontalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        key = { index -> pagerUris[index].toString() },
+                        userScrollEnabled = !isZoomed && !isLongPressComparing && !isHoldCompareButtonPressed,
+                        modifier = Modifier.fillMaxSize()
+                    ) { page ->
+                        val pageUri = pagerUris[page]
+                        val isSelectedPage = pageUri == uiState.selectedUri
+                        val previewBitmap by produceState<Bitmap?>(initialValue = null, key1 = pageUri) {
+                            if (!isSelectedPage || uiState.bitmap == null) {
+                                value = viewModel.loadPreviewBitmap(pageUri)
                             }
                         }
-                    )
+
+                        val pageBitmap = if (isSelectedPage) {
+                            uiState.bitmap ?: previewBitmap
+                        } else {
+                            previewBitmap
+                        }
+                        val pageIsLoading = if (isSelectedPage) {
+                            uiState.isLoading && uiState.bitmap == null && previewBitmap == null
+                        } else {
+                            previewBitmap == null
+                        }
+
+                        ZoomableImageContainer(
+                            bitmap = pageBitmap,
+                            isLoading = pageIsLoading,
+                            rotationDegrees = if (isSelectedPage) uiState.rotationDegrees else 0f,
+                            flipHorizontal = if (isSelectedPage) uiState.flipHorizontal else false,
+                            flipVertical = if (isSelectedPage) uiState.flipVertical else false,
+                            onTap = { viewModel.toggleHudVisibility() },
+                            compareBitmap = if (isSelectedPage && uiState.canUndo) uiState.originalBitmap else null,
+                            forceShowOriginal = isSelectedPage && isHoldCompareButtonPressed,
+                            onComparingChange = { comparing ->
+                                if (isSelectedPage) {
+                                    onComparingChange(comparing)
+                                }
+                            },
+                            onZoomChange = { zoomed ->
+                                if (zoomed) {
+                                    zoomedPageUri = pageUri
+                                } else if (zoomedPageUri == pageUri) {
+                                    zoomedPageUri = null
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
-    }
-}
-
-private fun launchImageAction(
-    context: Context,
-    uri: Uri?,
-    action: String,
-    chooserTitle: String,
-    errorMessage: String
-) {
-    if (uri == null) {
-        Toast.makeText(context, "No image selected", Toast.LENGTH_SHORT).show()
-        return
-    }
-    try {
-        val intent = Intent(action).apply {
-            if (action == Intent.ACTION_SEND) {
-                type = "image/*"
-                putExtra(Intent.EXTRA_STREAM, uri)
-            } else {
-                setDataAndType(uri, "image/*")
-                putExtra("mimeType", "image/*")
-            }
-            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        }
-        context.startActivity(Intent.createChooser(intent, chooserTitle))
-    } catch (_: Throwable) {
-        Toast.makeText(context, errorMessage, Toast.LENGTH_SHORT).show()
     }
 }

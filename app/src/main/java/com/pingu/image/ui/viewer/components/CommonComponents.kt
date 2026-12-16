@@ -1,5 +1,6 @@
 package com.pingu.image.ui.viewer.components
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -15,16 +16,23 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import java.text.DecimalFormat
 
@@ -75,16 +83,32 @@ fun ImageFitBounds.toCanvasPoint(point: Offset): Offset = Offset(
     y = offsetY + point.y * drawHeight
 )
 
+fun DrawScope.drawFittedImage(
+    image: ImageBitmap,
+    bounds: ImageFitBounds,
+    colorFilter: ColorFilter? = null
+) {
+    drawImage(
+        image = image,
+        dstOffset = IntOffset(bounds.offsetX.toInt(), bounds.offsetY.toInt()),
+        dstSize = IntSize(bounds.drawWidth.toInt(), bounds.drawHeight.toInt()),
+        colorFilter = colorFilter
+    )
+}
+
+private val twoDecimalFormat = ThreadLocal.withInitial { DecimalFormat("#.##") }
+
+fun formatTwoDecimals(value: Double): String = twoDecimalFormat.get()!!.format(value)
+
 fun formatByteSize(bytes: Long, zeroLabel: String = "0 KB"): String {
     if (bytes <= 0L) return zeroLabel
     val kb = bytes / 1024.0
     val mb = kb / 1024.0
     val gb = mb / 1024.0
-    val dec = DecimalFormat("#.##")
     return when {
-        gb >= 1.0 -> "${dec.format(gb)} GB"
-        mb >= 1.0 -> "${dec.format(mb)} MB"
-        else -> "${dec.format(kb)} KB"
+        gb >= 1.0 -> "${formatTwoDecimals(gb)} GB"
+        mb >= 1.0 -> "${formatTwoDecimals(mb)} MB"
+        else -> "${formatTwoDecimals(kb)} KB"
     }
 }
 
@@ -204,6 +228,65 @@ fun InfoCard(
                 .padding(contentPadding),
             verticalArrangement = Arrangement.spacedBy(spacing),
             content = content
+        )
+    }
+}
+
+@Composable
+fun RadioOptionRow(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RadioButton(
+            selected = selected,
+            onClick = onClick
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyMedium,
+            modifier = Modifier.padding(start = 8.dp)
+        )
+    }
+}
+
+@Composable
+fun SwitchOptionRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) },
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.bodyLarge
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange
         )
     }
 }
