@@ -4,10 +4,15 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -20,6 +25,46 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.SlideshowConfig
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SaveOptionsSheet(
+    sheetState: SheetState,
+    canOverwrite: Boolean,
+    onSaveCopyClick: () -> Unit,
+    onOverwriteClick: () -> Unit,
+    onDismissRequest: () -> Unit
+) {
+    ViewerModalSheet(
+        title = "SAVE OPTIONS",
+        sheetState = sheetState,
+        onDismissRequest = onDismissRequest
+    ) {
+        SheetActionItem(
+            icon = Icons.Default.ContentCopy,
+            title = "Save a copy",
+            subtitle = "Save modified image to Pictures/Pingu",
+            onClick = {
+                onDismissRequest()
+                onSaveCopyClick()
+            }
+        )
+        SheetActionItem(
+            icon = Icons.Default.Save,
+            title = "Override current image",
+            subtitle = if (canOverwrite) {
+                "Replace the existing image file on device"
+            } else {
+                "Original file URI is unavailable for overwrite"
+            },
+            enabled = canOverwrite,
+            onClick = {
+                onDismissRequest()
+                onOverwriteClick()
+            }
+        )
+    }
+}
 
 @Composable
 fun SlideshowSettingsDialog(

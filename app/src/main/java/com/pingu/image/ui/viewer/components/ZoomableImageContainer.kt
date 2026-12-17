@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -35,7 +36,10 @@ import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.IntSize
+import com.pingu.image.data.repository.ImageProcessingRepository
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.hypot
 
@@ -239,12 +243,14 @@ fun ZoomableImageContainer(
                         }
                     }
             ) {
-                val activeImageBitmap =
-                    if ((isLongPressComparing || forceShowOriginal) && compareImageBitmap != null) {
-                        compareImageBitmap
-                    } else {
-                        imageBitmap
+                val isShowingCompare = (isLongPressComparing || forceShowOriginal) && compareImageBitmap != null
+                val activeImageBitmap = if (isShowingCompare) compareImageBitmap!! else imageBitmap
+                val activeRawBitmap = if (isShowingCompare && compareBitmap != null) compareBitmap else bitmap
+                val isTransparent by produceState(initialValue = false, key1 = activeRawBitmap) {
+                    value = withContext(Dispatchers.Default) {
+                        ImageProcessingRepository.hasTransparentAlphaPixels(activeRawBitmap)
                     }
+                }
 
                 Canvas(modifier = Modifier.fillMaxSize()) {
                     if (containerSize.width == 0 || containerSize.height == 0) return@Canvas
@@ -261,13 +267,18 @@ fun ZoomableImageContainer(
                     withTransform({
                         translate(offsetXAnim.value, offsetYAnim.value)
                         scale(scaleAnim.value, scaleAnim.value, center)
-                        rotate(rotationDegrees, center)
-                        scale(
-                            scaleX = if (flipHorizontal) -1f else 1f,
-                            scaleY = if (flipVertical) -1f else 1f,
-                            pivot = center
-                        )
+                        if (!isShowingCompare) {
+                            rotate(rotationDegrees, center)
+                            scale(
+                                scaleX = if (flipHorizontal) -1f else 1f,
+                                scaleY = if (flipVertical) -1f else 1f,
+                                pivot = center
+                            )
+                        }
                     }) {
+                        if (isTransparent) {
+                            drawTransparencyCheckerboard(bounds)
+                        }
                         drawFittedImage(activeImageBitmap, bounds)
                     }
                 }

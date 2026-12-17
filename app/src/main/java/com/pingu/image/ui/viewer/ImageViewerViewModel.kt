@@ -14,7 +14,9 @@ import com.pingu.image.data.model.ImageMetadata
 import com.pingu.image.data.model.SlideshowConfig
 import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
+import com.pingu.image.data.repository.OverwriteImageResult
 import com.pingu.image.data.repository.ViewerPreferences
+import com.pingu.image.data.repository.formatFromMimeType
 import com.pingu.image.data.repository.selectNextSlideshowItem
 import com.pingu.image.data.repository.sortGalleryImages
 import com.pingu.image.ui.viewer.components.ThemeMode
@@ -40,17 +42,20 @@ data class ImageViewerUiState(
     val isDetailsSheetVisible: Boolean = false,
     val isThemeDialogVisible: Boolean = false,
     val isToolsSheetVisible: Boolean = false,
+    val isSaveOptionsSheetVisible: Boolean = false,
     val isCompressDialogVisible: Boolean = false,
     val isShapeCropActive: Boolean = false,
     val isLassoCropActive: Boolean = false,
     val isMarkupActive: Boolean = false,
     val isColorAdjustActive: Boolean = false,
+    val isFilterActive: Boolean = false,
     val isCompareModeActive: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
     val recentImages: List<ImageData> = emptyList(),
     val isLoadingMoreImages: Boolean = false,
     val hasMoreImages: Boolean = true,
+    val thumbnailRevision: Int = 0,
     val albums: List<ImageAlbum> = emptyList(),
     val isAlbumsSheetVisible: Boolean = false,
     val isLoadingAlbums: Boolean = false,
@@ -69,6 +74,14 @@ data class ImageViewerUiState(
 ) {
     val isCurrentImageFavorite: Boolean
         get() = selectedUri != null && selectedUri.toString() in favoriteUris
+
+    val hasUnsavedChanges: Boolean
+        get() = bitmap != null && (
+            (originalBitmap != null && bitmap !== originalBitmap) ||
+                rotationDegrees % 360f != 0f ||
+                flipHorizontal ||
+                flipVertical
+            )
 }
 
 class ImageViewerViewModel(application: Application) : AndroidViewModel(application) {
@@ -98,8 +111,15 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     private var allGalleryImages: List<ImageData> = emptyList()
     private var favoriteGalleryImages: List<ImageData> = emptyList()
     private var galleryHasMoreImages: Boolean = true
-    private val undoStack = ArrayDeque<Bitmap>()
-    private val redoStack = ArrayDeque<Bitmap>()
+    private data class EditSnapshot(
+        val bitmap: Bitmap,
+        val rotationDegrees: Float,
+        val flipHorizontal: Boolean,
+        val flipVertical: Boolean
+    )
+
+    private val undoStack = ArrayDeque<EditSnapshot>()
+    private val redoStack = ArrayDeque<EditSnapshot>()
 
     init {
         loadRecentImages()
@@ -232,27 +252,38 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun rotateLeft() {
-        _uiState.update { it.copy(rotationDegrees = (it.rotationDegrees - 90f) % 360f) }
+        applyTransformUpdate { it.copy(rotationDegrees = (it.rotationDegrees - 90f) % 360f) }
     }
 
     fun rotateRight() {
-        _uiState.update { it.copy(rotationDegrees = (it.rotationDegrees + 90f) % 360f) }
+        applyTransformUpdate { it.copy(rotationDegrees = (it.rotationDegrees + 90f) % 360f) }
     }
 
     fun flipHorizontal() {
-        _uiState.update { it.copy(flipHorizontal = !it.flipHorizontal) }
+        applyTransformUpdate { it.copy(flipHorizontal = !it.flipHorizontal) }
     }
 
     fun flipVertical() {
-        _uiState.update { it.copy(flipVertical = !it.flipVertical) }
+        applyTransformUpdate { it.copy(flipVertical = !it.flipVertical) }
     }
 
-    fun resetTransformations() {
+    private inline fun applyTransformUpdate(transform: (ImageViewerUiState) -> ImageViewerUiState) {
+        val current = _uiState.value
+        val currentBitmap = current.bitmap ?: return
+        pushBounded(
+            undoStack,
+            EditSnapshot(
+                bitmap = currentBitmap,
+                rotationDegrees = current.rotationDegrees,
+                flipHorizontal = current.flipHorizontal,
+                flipVertical = current.flipVertical
+            )
+        )
+        redoStack.clear()
         _uiState.update {
-            it.copy(
-                rotationDegrees = 0f,
-                flipHorizontal = false,
-                flipVertical = false
+            transform(it).copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
             )
         }
     }
@@ -267,6 +298,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun setToolsSheetVisible(visible: Boolean) {
         _uiState.update { it.copy(isToolsSheetVisible = visible) }
+    }
+
+    fun setSaveOptionsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(isSaveOptionsSheetVisible = visible) }
     }
 
     fun setCompressDialogVisible(visible: Boolean) {
@@ -289,14 +324,27 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isColorAdjustActive = active) }
     }
 
+    fun setFilterActive(active: Boolean) {
+        _uiState.update { it.copy(isFilterActive = active) }
+    }
+
     fun setCompareModeActive(active: Boolean) {
         _uiState.update { it.copy(isCompareModeActive = active) }
     }
 
     fun applyNewBitmap(newBitmap: Bitmap, message: String = "Image updated") {
-        val currentBitmap = _uiState.value.bitmap
+        val current = _uiState.value
+        val currentBitmap = current.bitmap
         if (currentBitmap != null && currentBitmap != newBitmap) {
-            pushBounded(undoStack, currentBitmap)
+            pushBounded(
+                undoStack,
+                EditSnapshot(
+                    bitmap = currentBitmap,
+                    rotationDegrees = current.rotationDegrees,
+                    flipHorizontal = current.flipHorizontal,
+                    flipVertical = current.flipVertical
+                )
+            )
             redoStack.clear()
         }
         _uiState.update {
@@ -309,6 +357,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 isLassoCropActive = false,
                 isMarkupActive = false,
                 isColorAdjustActive = false,
+                isFilterActive = false,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 toastMessage = message
@@ -324,19 +373,28 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         stepHistory(from = redoStack, to = undoStack, message = "Redone")
     }
 
-    private fun stepHistory(from: ArrayDeque<Bitmap>, to: ArrayDeque<Bitmap>, message: String) {
-        val currentBitmap = _uiState.value.bitmap ?: return
+    private fun stepHistory(from: ArrayDeque<EditSnapshot>, to: ArrayDeque<EditSnapshot>, message: String) {
+        val current = _uiState.value
+        val currentBitmap = current.bitmap ?: return
         if (from.isEmpty()) return
 
-        val targetBitmap = from.removeLast()
-        pushBounded(to, currentBitmap)
+        val target = from.removeLast()
+        pushBounded(
+            to,
+            EditSnapshot(
+                bitmap = currentBitmap,
+                rotationDegrees = current.rotationDegrees,
+                flipHorizontal = current.flipHorizontal,
+                flipVertical = current.flipVertical
+            )
+        )
 
         _uiState.update {
             it.copy(
-                bitmap = targetBitmap,
-                rotationDegrees = 0f,
-                flipHorizontal = false,
-                flipVertical = false,
+                bitmap = target.bitmap,
+                rotationDegrees = target.rotationDegrees,
+                flipHorizontal = target.flipHorizontal,
+                flipVertical = target.flipVertical,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 isCompareModeActive = if (undoStack.isEmpty() && redoStack.isEmpty()) false else it.isCompareModeActive,
@@ -345,11 +403,11 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun pushBounded(stack: ArrayDeque<Bitmap>, bitmap: Bitmap) {
+    private fun pushBounded(stack: ArrayDeque<EditSnapshot>, snapshot: EditSnapshot) {
         if (stack.size >= MAX_HISTORY_STEPS) {
             stack.removeFirst()
         }
-        stack.addLast(bitmap)
+        stack.addLast(snapshot)
     }
 
     private fun ImageViewerUiState.withResetSelection(
@@ -368,6 +426,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         isLassoCropActive = false,
         isMarkupActive = false,
         isColorAdjustActive = false,
+        isFilterActive = false,
         isCompareModeActive = false,
         canUndo = false,
         canRedo = false
@@ -375,7 +434,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun saveBitmapToGallery(
         bitmap: Bitmap,
-        format: ExportImageFormat = ExportImageFormat.JPEG,
+        format: ExportImageFormat? = null,
         quality: Int = 95,
         stripExif: Boolean = true
     ) {
@@ -389,17 +448,22 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                     flipVertical = exportState.flipVertical
                 )
                 try {
+                    val resolvedFormat = format ?: if (processingRepository.hasTransparentPixels(exportBitmap)) {
+                        ExportImageFormat.PNG
+                    } else {
+                        ExportImageFormat.JPEG
+                    }
                     val fileName = "Pingu_${System.currentTimeMillis()}"
                     val uri = processingRepository.saveBitmapToGallery(
                         bitmap = exportBitmap,
                         fileName = fileName,
-                        format = format,
+                        format = resolvedFormat,
                         quality = quality,
                         stripExif = stripExif,
                         sourceUri = exportState.selectedUri
                     )
                     if (uri != null) {
-                        _uiState.update { it.copy(toastMessage = "Saved ${format.label} to Pictures/Pingu") }
+                        _uiState.update { it.copy(toastMessage = "Saved ${resolvedFormat.label} to Pictures/Pingu") }
                         loadRecentImages()
                     } else {
                         _uiState.update { it.copy(toastMessage = "Could not save image") }
@@ -413,6 +477,67 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 e.printStackTrace()
                 _uiState.update { it.copy(toastMessage = "Could not save image") }
             }
+        }
+    }
+
+    suspend fun overwriteCurrentImage(): OverwriteImageResult {
+        val state = _uiState.value
+        val bitmap = state.bitmap ?: return OverwriteImageResult.Failure("No image selected")
+        val targetUri = state.selectedUri ?: return OverwriteImageResult.Failure("No image URI available")
+        val format = formatFromMimeType(state.metadata?.mimeType)
+
+        return try {
+            val exportBitmap = processingRepository.applyExportTransformations(
+                bitmap = bitmap,
+                rotationDegrees = state.rotationDegrees,
+                flipHorizontal = state.flipHorizontal,
+                flipVertical = state.flipVertical
+            )
+            if (format == ExportImageFormat.JPEG && processingRepository.hasTransparentPixels(exportBitmap)) {
+                if (exportBitmap !== bitmap) exportBitmap.recycle()
+                return OverwriteImageResult.Failure(
+                    "JPEG does not support transparency; use Save a copy for PNG"
+                )
+            }
+            val result = processingRepository.overwriteImage(
+                targetUri = targetUri,
+                bitmap = exportBitmap,
+                format = format
+            )
+            if (result is OverwriteImageResult.Success) {
+                repository.evictThumbnail(targetUri)
+                undoStack.clear()
+                redoStack.clear()
+                val refreshedMetadata = repository.extractMetadata(targetUri)
+                _uiState.update { current ->
+                    if (current.selectedUri != targetUri) {
+                        current
+                    } else {
+                        current.copy(
+                            originalBitmap = exportBitmap,
+                            bitmap = exportBitmap,
+                            metadata = refreshedMetadata,
+                            rotationDegrees = 0f,
+                            flipHorizontal = false,
+                            flipVertical = false,
+                            canUndo = false,
+                            canRedo = false,
+                            isCompareModeActive = false,
+                            thumbnailRevision = current.thumbnailRevision + 1,
+                            toastMessage = "Original image updated"
+                        )
+                    }
+                }
+                loadRecentImages()
+            } else if (exportBitmap !== bitmap) {
+                exportBitmap.recycle()
+            }
+            result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            OverwriteImageResult.Failure("Could not overwrite image")
         }
     }
 
@@ -438,9 +563,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 flipVertical = state.flipVertical
             )
             try {
-                processingRepository.cacheBitmapForSharing(exportBitmap)?.let { uri ->
-                    ExportedImage(uri = uri, mimeType = "image/jpeg")
+                val shareFormat = if (processingRepository.hasTransparentPixels(exportBitmap)) {
+                    ExportImageFormat.PNG
+                } else {
+                    ExportImageFormat.JPEG
                 }
+                processingRepository.cacheBitmapForSharing(exportBitmap, shareFormat)
             } finally {
                 if (exportBitmap !== bitmap) exportBitmap.recycle()
             }

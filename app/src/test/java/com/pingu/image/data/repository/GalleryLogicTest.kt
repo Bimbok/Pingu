@@ -1,7 +1,9 @@
 package com.pingu.image.data.repository
 
 import com.pingu.image.data.model.ExportImageFormat
+import com.pingu.image.data.model.FilterCategory
 import com.pingu.image.data.model.GallerySortOrder
+import com.pingu.image.data.model.ImageFilter
 import com.pingu.image.data.model.SlideshowConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -225,5 +227,76 @@ class GalleryLogicTest {
             listOf(ExportImageFormat.JPEG, ExportImageFormat.PNG, ExportImageFormat.WEBP),
             ExportImageFormat.entries
         )
+    }
+
+    @Test
+    fun `formatFromMimeType maps png webp and defaults to jpeg`() {
+        assertEquals(ExportImageFormat.PNG, formatFromMimeType("image/png"))
+        assertEquals(ExportImageFormat.WEBP, formatFromMimeType("image/webp"))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/jpeg"))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType(null))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/*"))
+    }
+
+    @Test
+    fun `normalizeDocumentChannel whitens shadowed paper and keeps dark ink dark`() {
+        assertEquals(255, normalizeDocumentChannel(pixelValue = 110, bgValue = 110))
+        val ink = normalizeDocumentChannel(pixelValue = 25, bgValue = 110)
+        assertTrue(ink < 50)
+    }
+
+    @Test
+    fun `thresholdDocumentBw produces crisp black and white with smooth edge ramp`() {
+        assertEquals(255, thresholdDocumentBw(200))
+        assertEquals(0, thresholdDocumentBw(100))
+        val mid = thresholdDocumentBw(152)
+        assertTrue(mid in 1..254)
+    }
+
+    @Test
+    fun `buildFilterColorMatrix returns 4x5 matrix for matrix filters and null for pixel filters`() {
+        assertNull(buildFilterColorMatrix(ImageFilter.ORIGINAL))
+        assertNull(buildFilterColorMatrix(ImageFilter.DOC_CLEAN))
+        assertNull(buildFilterColorMatrix(ImageFilter.DOC_BW))
+        assertNull(buildFilterColorMatrix(ImageFilter.SHARPEN))
+
+        val invert = buildFilterColorMatrix(ImageFilter.INVERT)!!
+        assertEquals(20, invert.size)
+        assertEquals(-1f, invert[0], 0.0001f)
+        assertEquals(255f, invert[4], 0.0001f)
+
+        val sepia = buildFilterColorMatrix(ImageFilter.SEPIA)!!
+        assertEquals(20, sepia.size)
+        assertEquals(0.393f, sepia[0], 0.0001f)
+    }
+
+    @Test
+    fun `image filters include document and photo presets`() {
+        assertTrue(ImageFilter.entries.any { it.category == FilterCategory.DOCUMENT })
+        assertTrue(ImageFilter.entries.any { it.category == FilterCategory.PHOTO })
+    }
+
+    @Test
+    fun `hasTransparentAlpha detects transparent corners and ignores opaque pixels`() {
+        val opaque = IntArray(16) { 0xFF112233.toInt() }
+        assertFalse(hasTransparentAlpha(opaque, 4, 4))
+
+        val transparentCorner = IntArray(16) { 0xFF112233.toInt() }.apply {
+            this[0] = 0x00000000
+        }
+        assertTrue(hasTransparentAlpha(transparentCorner, 4, 4))
+
+        val semiTransparentCenter = IntArray(16) { 0xFF112233.toInt() }.apply {
+            this[5] = 0x80112233.toInt()
+        }
+        assertTrue(hasTransparentAlpha(semiTransparentCenter, 4, 4))
+    }
+
+    @Test
+    fun `computeRoundedCornerRadius scales half of shorter side and clamps bounds`() {
+        assertEquals(0f, computeRoundedCornerRadius(400f, 200f, 0f), 0.0001f)
+        assertEquals(25f, computeRoundedCornerRadius(400f, 200f, 0.25f), 0.0001f)
+        assertEquals(100f, computeRoundedCornerRadius(400f, 200f, 1.5f), 0.0001f)
+        assertEquals(0f, computeRoundedCornerRadius(0f, 200f, 0.5f), 0.0001f)
     }
 }

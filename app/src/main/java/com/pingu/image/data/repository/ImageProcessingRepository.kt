@@ -2,6 +2,8 @@ package com.pingu.image.data.repository
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
+import android.app.RecoverableSecurityException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -24,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.pingu.image.data.model.ExportImageFormat
+import com.pingu.image.data.model.ExportedImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -46,6 +49,19 @@ data class MarkupStroke(
     val colorArgb: Int,
     val strokeWidthRatio: Float // Relative to min(bitmap.width, bitmap.height)
 )
+
+sealed interface OverwriteImageResult {
+    data object Success : OverwriteImageResult
+    data class RequiresPermission(val intentSender: IntentSender) : OverwriteImageResult
+    data class Failure(val message: String) : OverwriteImageResult
+}
+
+fun formatFromMimeType(mimeType: String?): ExportImageFormat =
+    when (mimeType?.lowercase()) {
+        "image/png" -> ExportImageFormat.PNG
+        "image/webp" -> ExportImageFormat.WEBP
+        else -> ExportImageFormat.JPEG
+    }
 
 class ImageProcessingRepository(private val context: Context) {
 
@@ -113,12 +129,13 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
-     * Crops a rectangular or circular shape from bitmap using normalized crop coordinates (0..1).
+     * Crops a rectangular, circular, or rounded-corner shape from bitmap using normalized crop coordinates (0..1).
      */
     suspend fun cropShape(
         bitmap: Bitmap,
         rectFNorm: RectF,
-        isCircle: Boolean = false
+        isCircle: Boolean = false,
+        cornerRadiusFraction: Float = 0f
     ): Bitmap = withContext(Dispatchers.IO) {
         val left = (rectFNorm.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val top = (rectFNorm.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
@@ -130,15 +147,26 @@ class ImageProcessingRepository(private val context: Context) {
 
         val cropped = Bitmap.createBitmap(bitmap, left, top, width, height)
 
-        if (!isCircle) return@withContext cropped
+        val clampedRadiusFraction = cornerRadiusFraction.coerceIn(0f, 1f)
+        if (!isCircle && clampedRadiusFraction <= 0f) return@withContext cropped
 
-        // Apply Circle Mask
+        // Apply Circle or Rounded-Rect Transparency Mask
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val radius = minOf(width, height) / 2f
-        canvas.drawCircle(width / 2f, height / 2f, radius, paint)
+        if (isCircle) {
+            val radius = minOf(width, height) / 2f
+            canvas.drawCircle(width / 2f, height / 2f, radius, paint)
+        } else {
+            val cornerRadius = computeRoundedCornerRadius(width.toFloat(), height.toFloat(), clampedRadiusFraction)
+            canvas.drawRoundRect(
+                RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                cornerRadius,
+                cornerRadius,
+                paint
+            )
+        }
 
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
         canvas.drawBitmap(cropped, 0f, 0f, paint)
@@ -236,9 +264,19 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
+     * Checks whether [bitmap] actually contains any non-opaque pixel (e.g. circle/lasso crops or transparent PNGs).
+     */
+    suspend fun hasTransparentPixels(bitmap: Bitmap): Boolean = withContext(Dispatchers.Default) {
+        hasTransparentAlphaPixels(bitmap)
+    }
+
+    /**
      * Writes an edited bitmap to a private cache file that can be shared through FileProvider.
      */
-    suspend fun cacheBitmapForSharing(bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
+    suspend fun cacheBitmapForSharing(
+        bitmap: Bitmap,
+        format: ExportImageFormat = ExportImageFormat.JPEG
+    ): ExportedImage? = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, SHARED_IMAGE_DIRECTORY)
         if ((!directory.exists() && !directory.mkdirs()) || !directory.isDirectory) {
             return@withContext null
@@ -251,18 +289,21 @@ class ImageProcessingRepository(private val context: Context) {
             }
         }
 
-        val outputFile = File(directory, "Pingu_$now.jpg")
+        val outputFile = File(directory, "Pingu_$now.${format.extension}")
         try {
+            val compressFormat = toAndroidCompressFormat(format)
+            val quality = if (format == ExportImageFormat.PNG) 100 else 95
             FileOutputStream(outputFile).use { output ->
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                if (!bitmap.compress(compressFormat, quality, output)) {
                     throw IOException("Could not encode image")
                 }
             }
-            FileProvider.getUriForFile(
+            val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 outputFile
             )
+            ExportedImage(uri = uri, mimeType = format.mimeType)
         } catch (e: Throwable) {
             e.printStackTrace()
             outputFile.delete()
@@ -322,6 +363,65 @@ class ImageProcessingRepository(private val context: Context) {
             e.printStackTrace()
             resolver.delete(uri, null, null)
             null
+        }
+    }
+
+    /**
+     * Overwrites [targetUri] in-place using `"wt"` (write-truncate) mode.
+     * Returns [OverwriteImageResult.RequiresPermission] when Scoped Storage user consent is needed.
+     */
+    suspend fun overwriteImage(
+        targetUri: Uri,
+        bitmap: Bitmap,
+        format: ExportImageFormat,
+        quality: Int = 95
+    ): OverwriteImageResult = withContext(Dispatchers.IO) {
+        val encodedBytes = try {
+            val stream = ByteArrayOutputStream()
+            val compressFormat = toAndroidCompressFormat(format)
+            val safeQuality = if (format == ExportImageFormat.PNG) 100 else quality.coerceIn(5, 100)
+            if (!bitmap.compress(compressFormat, safeQuality, stream)) {
+                return@withContext OverwriteImageResult.Failure("Could not encode image")
+            }
+            stream.toByteArray()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            return@withContext OverwriteImageResult.Failure("Could not encode image")
+        }
+
+        val resolver = context.contentResolver
+        try {
+            val out = try {
+                resolver.openOutputStream(targetUri, "wt")
+            } catch (_: IllegalArgumentException) {
+                resolver.openOutputStream(targetUri, "w")
+            } ?: return@withContext OverwriteImageResult.Failure("Cannot open original image for writing")
+
+            out.use { os ->
+                os.write(encodedBytes)
+                os.flush()
+            }
+            OverwriteImageResult.Success
+        } catch (securityException: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val intentSender = MediaStore.createWriteRequest(resolver, listOf(targetUri)).intentSender
+                    OverwriteImageResult.RequiresPermission(intentSender)
+                } catch (_: Throwable) {
+                    OverwriteImageResult.Failure("Cannot overwrite this image; save a copy instead")
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                securityException is RecoverableSecurityException
+            ) {
+                OverwriteImageResult.RequiresPermission(
+                    securityException.userAction.actionIntent.intentSender
+                )
+            } else {
+                OverwriteImageResult.Failure("Permission denied to overwrite image")
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            OverwriteImageResult.Failure("Cannot overwrite this image; save a copy instead")
         }
     }
 
@@ -442,63 +542,85 @@ class ImageProcessingRepository(private val context: Context) {
         result
     }
 
-    private fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w < 3 || h < 3 || radius < 1) return
-
-        val pixels = IntArray(w * h)
-        val temp = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val windowSize = radius * 2 + 1
-        // Horizontal pass
-        for (y in 0 until h) {
-            val rowOffset = y * w
-            for (x in 0 until w) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (dx in -radius..radius) {
-                    val sx = (x + dx).coerceIn(0, w - 1)
-                    val p = pixels[rowOffset + sx]
-                    a += (p ushr 24) and 0xFF
-                    r += (p ushr 16) and 0xFF
-                    g += (p ushr 8) and 0xFF
-                    b += p and 0xFF
-                }
-                temp[rowOffset + x] =
-                    ((a / windowSize) shl 24) or
-                        ((r / windowSize) shl 16) or
-                        ((g / windowSize) shl 8) or
-                        (b / windowSize)
-            }
-        }
-
-        // Vertical pass
-        for (x in 0 until w) {
-            for (y in 0 until h) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (dy in -radius..radius) {
-                    val sy = (y + dy).coerceIn(0, h - 1)
-                    val p = temp[sy * w + x]
-                    a += (p ushr 24) and 0xFF
-                    r += (p ushr 16) and 0xFF
-                    g += (p ushr 8) and 0xFF
-                    b += p and 0xFF
-                }
-                pixels[y * w + x] =
-                    ((a / windowSize) shl 24) or
-                        ((r / windowSize) shl 16) or
-                        ((g / windowSize) shl 8) or
-                        (b / windowSize)
-            }
-        }
-
-        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-    }
-
     companion object {
         private const val SHARED_IMAGE_DIRECTORY = "shared_images"
         private const val SHARED_IMAGE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+        internal fun hasTransparentAlphaPixels(bitmap: Bitmap): Boolean {
+            if (bitmap.isRecycled || !bitmap.hasAlpha() || bitmap.width <= 0 || bitmap.height <= 0) {
+                return false
+            }
+            val w = bitmap.width
+            val h = bitmap.height
+            val cornerCoords = arrayOf(0 to 0, (w - 1) to 0, 0 to (h - 1), (w - 1) to (h - 1))
+            for ((cx, cy) in cornerCoords) {
+                if (((bitmap.getPixel(cx, cy) ushr 24) and 0xFF) < 255) {
+                    return true
+                }
+            }
+            val sw = minOf(w, 128)
+            val sh = minOf(h, 128)
+            val sample = if (sw == w && sh == h) bitmap else Bitmap.createScaledBitmap(bitmap, sw, sh, false)
+            return try {
+                val pixels = IntArray(sw * sh)
+                sample.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+                hasTransparentAlpha(pixels, sw, sh)
+            } finally {
+                if (sample !== bitmap) sample.recycle()
+            }
+        }
+
+        internal fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w < 3 || h < 3 || radius < 1) return
+
+            val pixels = IntArray(w * h)
+            val temp = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val windowSize = radius * 2 + 1
+            for (y in 0 until h) {
+                val rowOffset = y * w
+                for (x in 0 until w) {
+                    var a = 0; var r = 0; var g = 0; var b = 0
+                    for (dx in -radius..radius) {
+                        val sx = (x + dx).coerceIn(0, w - 1)
+                        val p = pixels[rowOffset + sx]
+                        a += (p ushr 24) and 0xFF
+                        r += (p ushr 16) and 0xFF
+                        g += (p ushr 8) and 0xFF
+                        b += p and 0xFF
+                    }
+                    temp[rowOffset + x] =
+                        ((a / windowSize) shl 24) or
+                            ((r / windowSize) shl 16) or
+                            ((g / windowSize) shl 8) or
+                            (b / windowSize)
+                }
+            }
+
+            for (x in 0 until w) {
+                for (y in 0 until h) {
+                    var a = 0; var r = 0; var g = 0; var b = 0
+                    for (dy in -radius..radius) {
+                        val sy = (y + dy).coerceIn(0, h - 1)
+                        val p = temp[sy * w + x]
+                        a += (p ushr 24) and 0xFF
+                        r += (p ushr 16) and 0xFF
+                        g += (p ushr 8) and 0xFF
+                        b += p and 0xFF
+                    }
+                    pixels[y * w + x] =
+                        ((a / windowSize) shl 24) or
+                            ((r / windowSize) shl 16) or
+                            ((g / windowSize) shl 8) or
+                            (b / windowSize)
+                }
+            }
+
+            bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        }
 
         @Suppress("DEPRECATION")
         private val PRESERVED_EXIF_TAGS = arrayOf(

@@ -14,29 +14,27 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -60,18 +58,19 @@ fun ToolsMenuSheet(
     onLassoCropClick: () -> Unit,
     onMarkupClick: () -> Unit,
     onAdjustClick: () -> Unit,
+    onFiltersClick: () -> Unit,
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
-    onRotateClick: () -> Unit,
-    onInfoClick: () -> Unit,
-    onShareClick: () -> Unit,
-    onSaveClick: () -> Unit,
+    onRotateLeftClick: () -> Unit,
+    onRotateRightClick: () -> Unit,
+    onMirrorClick: () -> Unit,
     onWallpaperClick: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
     val tools = listOf(
         ToolItem("markup", "Blur / Markup", Icons.Default.BlurOn, true, onMarkupClick),
+        ToolItem("filters", "Filters", Icons.Default.AutoFixHigh, true, onFiltersClick),
         ToolItem("adjust", "Adjust", Icons.Default.Tune, true, onAdjustClick),
         ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, true, onShapeCropClick),
         ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, true, onLassoCropClick),
@@ -79,44 +78,26 @@ fun ToolsMenuSheet(
         ToolItem("undo", "Undo", Icons.AutoMirrored.Filled.Undo, canUndo, onUndoClick),
         ToolItem("redo", "Redo", Icons.AutoMirrored.Filled.Redo, canRedo, onRedoClick),
         ToolItem("compare", "Compare", Icons.Default.Compare, canUndo, onCompareClick),
-        ToolItem("rotate", "Rotate/Flip", Icons.AutoMirrored.Filled.RotateRight, true, onRotateClick),
-        ToolItem("details", "Details", Icons.Default.Info, true, onInfoClick),
-        ToolItem("share", "Share", Icons.Default.Share, true, onShareClick),
-        ToolItem("save", "Save to Gallery", Icons.Default.Save, true, onSaveClick),
+        ToolItem("rotate_left", "Rotate Left", Icons.AutoMirrored.Filled.RotateLeft, true, onRotateLeftClick),
+        ToolItem("rotate_right", "Rotate Right", Icons.AutoMirrored.Filled.RotateRight, true, onRotateRightClick),
+        ToolItem("mirror", "Mirror", Icons.Default.Flip, true, onMirrorClick),
         ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, true, onWallpaperClick)
     )
 
-    ModalBottomSheet(
-        onDismissRequest = onDismissRequest,
+    ViewerModalSheet(
+        title = "IMAGE UTILITY TOOLS",
         sheetState = sheetState,
-        containerColor = MaterialTheme.colorScheme.surfaceContainerHigh
+        onDismissRequest = onDismissRequest,
+        centerTitle = true
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 24.dp)
+        LazyVerticalGrid(
+            columns = GridCells.Fixed(4),
+            contentPadding = PaddingValues(vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
-            Text(
-                text = "IMAGE UTILITY TOOLS",
-                style = MaterialTheme.typography.titleMedium,
-                fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 16.dp),
-                textAlign = TextAlign.Center
-            )
-
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(4),
-                contentPadding = PaddingValues(vertical = 8.dp),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(20.dp)
-            ) {
-                items(tools, key = { it.id }) { tool ->
-                    ToolGridCell(tool = tool, onDismiss = onDismissRequest)
-                }
+            items(tools, key = { it.id }) { tool ->
+                ToolGridCell(tool = tool, onDismiss = onDismissRequest)
             }
         }
     }

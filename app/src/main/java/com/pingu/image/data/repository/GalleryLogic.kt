@@ -2,6 +2,7 @@ package com.pingu.image.data.repository
 
 import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.ImageData
+import com.pingu.image.data.model.ImageFilter
 import kotlin.random.Random
 
 /**
@@ -178,4 +179,97 @@ fun calculateResizedDimensions(
         w to h
     }
 }
+
+/**
+ * Returns a 4x5 Android ColorMatrix for matrix-based [ImageFilter] presets, or null for pixel-based filters.
+ */
+fun buildFilterColorMatrix(filter: ImageFilter): FloatArray? = when (filter) {
+    ImageFilter.AUTO_VIVID -> buildColorAdjustMatrix(brightness = 0.04f, contrast = 1.18f, saturation = 1.28f)
+    ImageFilter.HIGH_CONTRAST -> buildColorAdjustMatrix(brightness = 0.02f, contrast = 1.45f, saturation = 1.05f)
+    ImageFilter.WARM -> floatArrayOf(
+        1.10f, 0f, 0f, 0f, 10f,
+        0f, 1.03f, 0f, 0f, 4f,
+        0f, 0f, 0.88f, 0f, -8f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    ImageFilter.COOL -> floatArrayOf(
+        0.90f, 0f, 0f, 0f, -6f,
+        0f, 1.00f, 0f, 0f, 2f,
+        0f, 0f, 1.12f, 0f, 12f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    ImageFilter.SEPIA -> floatArrayOf(
+        0.393f, 0.769f, 0.189f, 0f, 0f,
+        0.349f, 0.686f, 0.168f, 0f, 0f,
+        0.272f, 0.534f, 0.131f, 0f, 0f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    ImageFilter.INVERT -> floatArrayOf(
+        -1f, 0f, 0f, 0f, 255f,
+        0f, -1f, 0f, 0f, 255f,
+        0f, 0f, -1f, 0f, 255f,
+        0f, 0f, 0f, 1f, 0f
+    )
+    else -> null
+}
+
+/**
+ * Normalizes a single 0..255 channel value against local estimated paper background [bgValue],
+ * removing shadows and boosting readability on paper tones.
+ */
+fun normalizeDocumentChannel(pixelValue: Int, bgValue: Int): Int {
+    val safeBg = bgValue.coerceAtLeast(24)
+    val normalized = ((pixelValue * 255f) / safeBg).coerceIn(0f, 255f)
+    return when {
+        normalized >= 205f -> 255
+        normalized <= 60f -> (normalized * 0.70f).toInt().coerceIn(0, 255)
+        else -> (((normalized - 60f) / 145f) * 213f + 42f).toInt().coerceIn(0, 255)
+    }
+}
+
+/**
+ * Converts normalized luminance (0..255) into crisp anti-aliased black-and-white document tone.
+ */
+fun thresholdDocumentBw(luminance: Int): Int = when {
+    luminance >= 182 -> 255
+    luminance <= 122 -> 0
+    else -> (((luminance - 122) * 255f) / 60f).toInt().coerceIn(0, 255)
+}
+
+/**
+ * Returns true if any pixel in [pixels] has non-opaque alpha (< 255), checking corners first.
+ */
+fun hasTransparentAlpha(pixels: IntArray, width: Int, height: Int): Boolean {
+    if (pixels.isEmpty() || width <= 0 || height <= 0) return false
+    val corners = intArrayOf(
+        0,
+        (width - 1).coerceAtLeast(0),
+        ((height - 1) * width).coerceAtLeast(0),
+        (height * width - 1).coerceAtLeast(0)
+    )
+    for (idx in corners) {
+        if (idx in pixels.indices && ((pixels[idx] ushr 24) and 0xFF) < 255) {
+            return true
+        }
+    }
+    val step = maxOf(1, pixels.size / 4096)
+    var i = 0
+    while (i < pixels.size) {
+        if (((pixels[i] ushr 24) and 0xFF) < 255) {
+            return true
+        }
+        i += step
+    }
+    return false
+}
+
+/**
+ * Computes corner radius in pixels from [radiusFraction] (0f..1f) relative to half of the shorter side.
+ */
+fun computeRoundedCornerRadius(width: Float, height: Float, radiusFraction: Float): Float {
+    if (width <= 0f || height <= 0f) return 0f
+    return (minOf(width, height) / 2f) * radiusFraction.coerceIn(0f, 1f)
+}
+
+
 
