@@ -291,4 +291,12 @@ class GalleryLogicTest {
         }
         assertTrue(hasTransparentAlpha(semiTransparentCenter, 4, 4))
     }
+
+    @Test
+    fun `computeRoundedCornerRadius scales half of shorter side and clamps bounds`() {
+        assertEquals(0f, computeRoundedCornerRadius(400f, 200f, 0f), 0.0001f)
+        assertEquals(25f, computeRoundedCornerRadius(400f, 200f, 0.25f), 0.0001f)
+        assertEquals(100f, computeRoundedCornerRadius(400f, 200f, 1.5f), 0.0001f)
+        assertEquals(0f, computeRoundedCornerRadius(0f, 200f, 0.5f), 0.0001f)
+    }
 }

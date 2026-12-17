@@ -263,5 +263,13 @@ fun hasTransparentAlpha(pixels: IntArray, width: Int, height: Int): Boolean {
     return false
 }
 
+/**
+ * Computes corner radius in pixels from [radiusFraction] (0f..1f) relative to half of the shorter side.
+ */
+fun computeRoundedCornerRadius(width: Float, height: Float, radiusFraction: Float): Float {
+    if (width <= 0f || height <= 0f) return 0f
+    return (minOf(width, height) / 2f) * radiusFraction.coerceIn(0f, 1f)
+}
+
 
 

@@ -129,12 +129,13 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
-     * Crops a rectangular or circular shape from bitmap using normalized crop coordinates (0..1).
+     * Crops a rectangular, circular, or rounded-corner shape from bitmap using normalized crop coordinates (0..1).
      */
     suspend fun cropShape(
         bitmap: Bitmap,
         rectFNorm: RectF,
-        isCircle: Boolean = false
+        isCircle: Boolean = false,
+        cornerRadiusFraction: Float = 0f
     ): Bitmap = withContext(Dispatchers.IO) {
         val left = (rectFNorm.left * bitmap.width).toInt().coerceIn(0, bitmap.width - 1)
         val top = (rectFNorm.top * bitmap.height).toInt().coerceIn(0, bitmap.height - 1)
@@ -146,15 +147,26 @@ class ImageProcessingRepository(private val context: Context) {
 
         val cropped = Bitmap.createBitmap(bitmap, left, top, width, height)
 
-        if (!isCircle) return@withContext cropped
+        val clampedRadiusFraction = cornerRadiusFraction.coerceIn(0f, 1f)
+        if (!isCircle && clampedRadiusFraction <= 0f) return@withContext cropped
 
-        // Apply Circle Mask
+        // Apply Circle or Rounded-Rect Transparency Mask
         val output = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
 
-        val radius = minOf(width, height) / 2f
-        canvas.drawCircle(width / 2f, height / 2f, radius, paint)
+        if (isCircle) {
+            val radius = minOf(width, height) / 2f
+            canvas.drawCircle(width / 2f, height / 2f, radius, paint)
+        } else {
+            val cornerRadius = computeRoundedCornerRadius(width.toFloat(), height.toFloat(), clampedRadiusFraction)
+            canvas.drawRoundRect(
+                RectF(0f, 0f, width.toFloat(), height.toFloat()),
+                cornerRadius,
+                cornerRadius,
+                paint
+            )
+        }
 
         paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
         canvas.drawBitmap(cropped, 0f, 0f, paint)

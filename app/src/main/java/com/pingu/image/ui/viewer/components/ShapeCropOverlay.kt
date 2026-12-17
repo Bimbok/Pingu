@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBarsPadding
@@ -19,9 +20,12 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -29,8 +33,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -42,7 +48,9 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.unit.dp
 import com.pingu.image.data.repository.ImageProcessingRepository
+import com.pingu.image.data.repository.computeRoundedCornerRadius
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 @Composable
 fun ShapeCropOverlay(
@@ -60,6 +68,7 @@ fun ShapeCropOverlay(
 
     var selectedPreset by remember { mutableStateOf(CropAspectPreset.FREE) }
     var cropRect by remember(bitmap) { mutableStateOf(Rect(0.1f, 0.1f, 0.9f, 0.9f)) }
+    var cornerRadiusFraction by remember(bitmap) { mutableFloatStateOf(0.25f) }
 
     val currentPreset by rememberUpdatedState(selectedPreset)
 
@@ -142,6 +151,11 @@ fun ShapeCropOverlay(
                 val bottomPx = bounds.offsetY + cropRect.bottom * bounds.drawHeight
                 val rectWidth = rightPx - leftPx
                 val rectHeight = bottomPx - topPx
+                val cornerRadiusPx = if (selectedPreset.isRounded) {
+                    computeRoundedCornerRadius(rectWidth, rectHeight, cornerRadiusFraction)
+                } else {
+                    0f
+                }
 
                 val scrimPath = Path().apply {
                     fillType = PathFillType.EvenOdd
@@ -154,7 +168,13 @@ fun ShapeCropOverlay(
                         )
                     )
                     val cropBox = Rect(leftPx, topPx, rightPx, bottomPx)
-                    if (selectedPreset.isCircle) addOval(cropBox) else addRect(cropBox)
+                    when {
+                        selectedPreset.isCircle -> addOval(cropBox)
+                        selectedPreset.isRounded && cornerRadiusPx > 0f -> addRoundRect(
+                            RoundRect(cropBox, CornerRadius(cornerRadiusPx, cornerRadiusPx))
+                        )
+                        else -> addRect(cropBox)
+                    }
                 }
                 drawPath(path = scrimPath, color = Color.Black.copy(alpha = 0.55f))
 
@@ -170,11 +190,24 @@ fun ShapeCropOverlay(
 
                 // Crop border
                 val borderStroke = Stroke(width = 1.5.dp.toPx())
-                if (selectedPreset.isCircle) {
-                    drawOval(Color.White, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = borderStroke)
-                    drawRect(gridColor, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = Stroke(gridStroke))
-                } else {
-                    drawRect(Color.White, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = borderStroke)
+                when {
+                    selectedPreset.isCircle -> {
+                        drawOval(Color.White, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = borderStroke)
+                        drawRect(gridColor, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = Stroke(gridStroke))
+                    }
+                    selectedPreset.isRounded && cornerRadiusPx > 0f -> {
+                        drawRoundRect(
+                            color = Color.White,
+                            topLeft = Offset(leftPx, topPx),
+                            size = Size(rectWidth, rectHeight),
+                            cornerRadius = CornerRadius(cornerRadiusPx, cornerRadiusPx),
+                            style = borderStroke
+                        )
+                        drawRect(gridColor, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = Stroke(gridStroke))
+                    }
+                    else -> {
+                        drawRect(Color.White, Offset(leftPx, topPx), Size(rectWidth, rectHeight), style = borderStroke)
+                    }
                 }
 
                 // Corner & edge resize handles
@@ -232,6 +265,26 @@ fun ShapeCropOverlay(
                     }
                 }
 
+                if (selectedPreset.isRounded) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            text = "Border Radius ${(cornerRadiusFraction * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White.copy(alpha = 0.85f)
+                        )
+                        Slider(
+                            value = cornerRadiusFraction,
+                            onValueChange = { cornerRadiusFraction = it },
+                            valueRange = 0f..1f,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
                 OverlayActionBar(
                     confirmText = "Apply Crop",
                     onCancel = onCancel,
@@ -241,7 +294,8 @@ fun ShapeCropOverlay(
                             val cropped = repository.cropShape(
                                 bitmap,
                                 rectF,
-                                isCircle = selectedPreset.isCircle
+                                isCircle = selectedPreset.isCircle,
+                                cornerRadiusFraction = if (selectedPreset.isRounded) cornerRadiusFraction else 0f
                             )
                             onCropApplied(cropped)
                         }

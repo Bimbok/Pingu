@@ -8,9 +8,11 @@ import kotlin.math.hypot
 internal enum class CropAspectPreset(
     val label: String,
     val aspectRatio: Float?,
-    val isCircle: Boolean = false
+    val isCircle: Boolean = false,
+    val isRounded: Boolean = false
 ) {
     FREE("Free", null),
+    ROUNDED("Rounded", null, isRounded = true),
     SQUARE("1:1", 1f),
     CIRCLE("Circle", 1f, isCircle = true),
     RATIO_4_3("4:3", 4f / 3f),
