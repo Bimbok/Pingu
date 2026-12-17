@@ -2,6 +2,8 @@ package com.pingu.image.data.repository
 
 import android.content.ContentValues
 import android.content.Context
+import android.content.IntentSender
+import android.app.RecoverableSecurityException
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.BitmapShader
@@ -46,6 +48,19 @@ data class MarkupStroke(
     val colorArgb: Int,
     val strokeWidthRatio: Float // Relative to min(bitmap.width, bitmap.height)
 )
+
+sealed interface OverwriteImageResult {
+    data object Success : OverwriteImageResult
+    data class RequiresPermission(val intentSender: IntentSender) : OverwriteImageResult
+    data class Failure(val message: String) : OverwriteImageResult
+}
+
+fun formatFromMimeType(mimeType: String?): ExportImageFormat =
+    when (mimeType?.lowercase()) {
+        "image/png" -> ExportImageFormat.PNG
+        "image/webp" -> ExportImageFormat.WEBP
+        else -> ExportImageFormat.JPEG
+    }
 
 class ImageProcessingRepository(private val context: Context) {
 
@@ -322,6 +337,65 @@ class ImageProcessingRepository(private val context: Context) {
             e.printStackTrace()
             resolver.delete(uri, null, null)
             null
+        }
+    }
+
+    /**
+     * Overwrites [targetUri] in-place using `"wt"` (write-truncate) mode.
+     * Returns [OverwriteImageResult.RequiresPermission] when Scoped Storage user consent is needed.
+     */
+    suspend fun overwriteImage(
+        targetUri: Uri,
+        bitmap: Bitmap,
+        format: ExportImageFormat,
+        quality: Int = 95
+    ): OverwriteImageResult = withContext(Dispatchers.IO) {
+        val encodedBytes = try {
+            val stream = ByteArrayOutputStream()
+            val compressFormat = toAndroidCompressFormat(format)
+            val safeQuality = if (format == ExportImageFormat.PNG) 100 else quality.coerceIn(5, 100)
+            if (!bitmap.compress(compressFormat, safeQuality, stream)) {
+                return@withContext OverwriteImageResult.Failure("Could not encode image")
+            }
+            stream.toByteArray()
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            return@withContext OverwriteImageResult.Failure("Could not encode image")
+        }
+
+        val resolver = context.contentResolver
+        try {
+            val out = try {
+                resolver.openOutputStream(targetUri, "wt")
+            } catch (_: IllegalArgumentException) {
+                resolver.openOutputStream(targetUri, "w")
+            } ?: return@withContext OverwriteImageResult.Failure("Cannot open original image for writing")
+
+            out.use { os ->
+                os.write(encodedBytes)
+                os.flush()
+            }
+            OverwriteImageResult.Success
+        } catch (securityException: SecurityException) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                try {
+                    val intentSender = MediaStore.createWriteRequest(resolver, listOf(targetUri)).intentSender
+                    OverwriteImageResult.RequiresPermission(intentSender)
+                } catch (_: Throwable) {
+                    OverwriteImageResult.Failure("Cannot overwrite this image; save a copy instead")
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
+                securityException is RecoverableSecurityException
+            ) {
+                OverwriteImageResult.RequiresPermission(
+                    securityException.userAction.actionIntent.intentSender
+                )
+            } else {
+                OverwriteImageResult.Failure("Permission denied to overwrite image")
+            }
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            OverwriteImageResult.Failure("Cannot overwrite this image; save a copy instead")
         }
     }
 

@@ -52,6 +52,7 @@ fun ThumbnailStrip(
     recentImages: List<ImageData>,
     selectedUri: Uri?,
     favoriteUris: Set<String> = emptySet(),
+    thumbnailRevision: Int = 0,
     isLoadingMore: Boolean,
     hasMoreImages: Boolean,
     loadThumbnail: suspend (Uri) -> Bitmap?,
@@ -113,6 +114,7 @@ fun ThumbnailStrip(
                     uri = image.uri,
                     isSelected = isSelected,
                     isFavorite = image.uri.toString() in favoriteUris,
+                    thumbnailRevision = thumbnailRevision,
                     loadThumbnail = loadThumbnail,
                     onClick = { onImageSelect(image.uri) }
                 )
@@ -141,10 +143,11 @@ private fun ThumbnailItem(
     uri: Uri,
     isSelected: Boolean,
     isFavorite: Boolean,
+    thumbnailRevision: Int,
     loadThumbnail: suspend (Uri) -> Bitmap?,
     onClick: () -> Unit
 ) {
-    val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = uri) {
+    val thumbnailBitmap by produceState<Bitmap?>(initialValue = null, key1 = uri, key2 = thumbnailRevision) {
         value = loadThumbnail(uri)
     }
 

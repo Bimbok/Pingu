@@ -16,7 +16,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import com.pingu.image.data.repository.OverwriteImageResult
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun rememberImageDeleteRequester(
@@ -84,6 +87,49 @@ internal fun rememberImageDeleteRequester(
                     }
                 } catch (_: Throwable) {
                     Toast.makeText(context, "Cannot delete this image", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun rememberImageOverwriteRequester(
+    onRequestOverwrite: suspend () -> OverwriteImageResult,
+    onError: (String) -> Unit
+): () -> Unit {
+    val scope = rememberCoroutineScope()
+
+    val overwriteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                val retryResult = onRequestOverwrite()
+                if (retryResult is OverwriteImageResult.Failure) {
+                    onError(retryResult.message)
+                } else if (retryResult is OverwriteImageResult.RequiresPermission) {
+                    onError("Write permission was not granted")
+                }
+            }
+        }
+    }
+
+    return remember(onRequestOverwrite, onError) {
+        {
+            scope.launch {
+                when (val outcome = onRequestOverwrite()) {
+                    is OverwriteImageResult.Success -> Unit
+                    is OverwriteImageResult.RequiresPermission -> {
+                        try {
+                            overwriteLauncher.launch(
+                                IntentSenderRequest.Builder(outcome.intentSender).build()
+                            )
+                        } catch (_: Throwable) {
+                            onError("Cannot request write permission for this image")
+                        }
+                    }
+                    is OverwriteImageResult.Failure -> onError(outcome.message)
                 }
             }
         }

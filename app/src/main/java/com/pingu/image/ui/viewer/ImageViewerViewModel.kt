@@ -14,7 +14,9 @@ import com.pingu.image.data.model.ImageMetadata
 import com.pingu.image.data.model.SlideshowConfig
 import com.pingu.image.data.repository.ImageProcessingRepository
 import com.pingu.image.data.repository.ImageRepository
+import com.pingu.image.data.repository.OverwriteImageResult
 import com.pingu.image.data.repository.ViewerPreferences
+import com.pingu.image.data.repository.formatFromMimeType
 import com.pingu.image.data.repository.selectNextSlideshowItem
 import com.pingu.image.data.repository.sortGalleryImages
 import com.pingu.image.ui.viewer.components.ThemeMode
@@ -40,6 +42,7 @@ data class ImageViewerUiState(
     val isDetailsSheetVisible: Boolean = false,
     val isThemeDialogVisible: Boolean = false,
     val isToolsSheetVisible: Boolean = false,
+    val isSaveOptionsSheetVisible: Boolean = false,
     val isCompressDialogVisible: Boolean = false,
     val isShapeCropActive: Boolean = false,
     val isLassoCropActive: Boolean = false,
@@ -51,6 +54,7 @@ data class ImageViewerUiState(
     val recentImages: List<ImageData> = emptyList(),
     val isLoadingMoreImages: Boolean = false,
     val hasMoreImages: Boolean = true,
+    val thumbnailRevision: Int = 0,
     val albums: List<ImageAlbum> = emptyList(),
     val isAlbumsSheetVisible: Boolean = false,
     val isLoadingAlbums: Boolean = false,
@@ -69,6 +73,14 @@ data class ImageViewerUiState(
 ) {
     val isCurrentImageFavorite: Boolean
         get() = selectedUri != null && selectedUri.toString() in favoriteUris
+
+    val hasUnsavedChanges: Boolean
+        get() = bitmap != null && (
+            (originalBitmap != null && bitmap !== originalBitmap) ||
+                rotationDegrees % 360f != 0f ||
+                flipHorizontal ||
+                flipVertical
+            )
 }
 
 class ImageViewerViewModel(application: Application) : AndroidViewModel(application) {
@@ -269,6 +281,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isToolsSheetVisible = visible) }
     }
 
+    fun setSaveOptionsSheetVisible(visible: Boolean) {
+        _uiState.update { it.copy(isSaveOptionsSheetVisible = visible) }
+    }
+
     fun setCompressDialogVisible(visible: Boolean) {
         _uiState.update { it.copy(isCompressDialogVisible = visible) }
     }
@@ -413,6 +429,61 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 e.printStackTrace()
                 _uiState.update { it.copy(toastMessage = "Could not save image") }
             }
+        }
+    }
+
+    suspend fun overwriteCurrentImage(): OverwriteImageResult {
+        val state = _uiState.value
+        val bitmap = state.bitmap ?: return OverwriteImageResult.Failure("No image selected")
+        val targetUri = state.selectedUri ?: return OverwriteImageResult.Failure("No image URI available")
+        val format = formatFromMimeType(state.metadata?.mimeType)
+
+        return try {
+            val exportBitmap = processingRepository.applyExportTransformations(
+                bitmap = bitmap,
+                rotationDegrees = state.rotationDegrees,
+                flipHorizontal = state.flipHorizontal,
+                flipVertical = state.flipVertical
+            )
+            val result = processingRepository.overwriteImage(
+                targetUri = targetUri,
+                bitmap = exportBitmap,
+                format = format
+            )
+            if (result is OverwriteImageResult.Success) {
+                repository.evictThumbnail(targetUri)
+                undoStack.clear()
+                redoStack.clear()
+                val refreshedMetadata = repository.extractMetadata(targetUri)
+                _uiState.update { current ->
+                    if (current.selectedUri != targetUri) {
+                        current
+                    } else {
+                        current.copy(
+                            originalBitmap = exportBitmap,
+                            bitmap = exportBitmap,
+                            metadata = refreshedMetadata,
+                            rotationDegrees = 0f,
+                            flipHorizontal = false,
+                            flipVertical = false,
+                            canUndo = false,
+                            canRedo = false,
+                            isCompareModeActive = false,
+                            thumbnailRevision = current.thumbnailRevision + 1,
+                            toastMessage = "Original image updated"
+                        )
+                    }
+                }
+                loadRecentImages()
+            } else if (exportBitmap !== bitmap) {
+                exportBitmap.recycle()
+            }
+            result
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            e.printStackTrace()
+            OverwriteImageResult.Failure("Could not overwrite image")
         }
     }
 

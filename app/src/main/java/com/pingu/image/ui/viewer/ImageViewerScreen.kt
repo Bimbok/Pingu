@@ -20,6 +20,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -47,12 +49,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pingu.image.ui.viewer.components.AlbumsSheet
 import com.pingu.image.ui.viewer.components.ColorAdjustOverlay
 import com.pingu.image.ui.viewer.components.CompareControlBar
+import com.pingu.image.ui.viewer.components.FloatingActionPillButton
 import com.pingu.image.ui.viewer.components.GallerySortDialog
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
 import com.pingu.image.ui.viewer.components.ImageDetailsSheet
 import com.pingu.image.ui.viewer.components.LassoCropOverlay
 import com.pingu.image.ui.viewer.components.OverlayBannerPill
 import com.pingu.image.ui.viewer.components.PrivacyMarkupOverlay
+import com.pingu.image.ui.viewer.components.SaveOptionsSheet
 import com.pingu.image.ui.viewer.components.ShapeCropOverlay
 import com.pingu.image.ui.viewer.components.SlideshowSettingsDialog
 import com.pingu.image.ui.viewer.components.ThemeSettingsDialog
@@ -137,6 +141,13 @@ fun ImageViewerScreen(
         onDeleted = viewModel::onImageDeleted
     )
 
+    val requestOverwriteImage = rememberImageOverwriteRequester(
+        onRequestOverwrite = viewModel::overwriteCurrentImage,
+        onError = { message ->
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }
+    )
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
@@ -159,6 +170,7 @@ fun ImageViewerScreen(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val albumsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val saveOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditOverlayActive =
         uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive || uiState.isColorAdjustActive
     val isShowingOriginal =
@@ -178,6 +190,7 @@ fun ImageViewerScreen(
                 onComparingChange = { isLongPressComparing = it }
             )
 
+            val bannerTopPadding = if (uiState.hasUnsavedChanges) 118.dp else 68.dp
             if (isShowingOriginal && !isEditOverlayActive) {
                 OverlayBannerPill(
                     text = "ORIGINAL",
@@ -186,7 +199,7 @@ fun ImageViewerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 68.dp)
+                        .padding(top = bannerTopPadding)
                 )
             } else if (uiState.isSlideshowActive && uiState.isHudVisible && !isEditOverlayActive) {
                 OverlayBannerPill(
@@ -196,7 +209,7 @@ fun ImageViewerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 68.dp)
+                        .padding(top = bannerTopPadding)
                         .clickable { viewModel.stopSlideshow() }
                 )
             } else if (uiState.selectedAlbumName != null && uiState.isHudVisible && !isEditOverlayActive) {
@@ -207,10 +220,24 @@ fun ImageViewerScreen(
                     modifier = Modifier
                         .align(Alignment.TopCenter)
                         .statusBarsPadding()
-                        .padding(top = 68.dp)
+                        .padding(top = bannerTopPadding)
                         .clickable { viewModel.clearAlbumFilter() }
                 )
             }
+
+            FloatingActionPillButton(
+                visible = uiState.isHudVisible && uiState.hasUnsavedChanges && !isEditOverlayActive,
+                icon = Icons.Default.Save,
+                label = "Save to Gallery",
+                onClick = {
+                    uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
+                },
+                onLongClick = { viewModel.setSaveOptionsSheetVisible(true) },
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 68.dp, end = 16.dp)
+            )
 
             ViewerTopBar(
                 visible = uiState.isHudVisible && !isEditOverlayActive,
@@ -262,6 +289,7 @@ fun ImageViewerScreen(
                     recentImages = uiState.recentImages,
                     selectedUri = uiState.selectedUri,
                     favoriteUris = uiState.favoriteUris,
+                    thumbnailRevision = uiState.thumbnailRevision,
                     isLoadingMore = uiState.isLoadingMoreImages,
                     hasMoreImages = uiState.hasMoreImages,
                     loadThumbnail = viewModel::loadThumbnail,
@@ -297,13 +325,22 @@ fun ImageViewerScreen(
                     onShareClick = {
                         launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
                     },
-                    onSaveClick = {
-                        uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
-                    },
                     onWallpaperClick = {
                         launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                     },
                     onDismissRequest = { viewModel.setToolsSheetVisible(false) }
+                )
+            }
+
+            if (uiState.isSaveOptionsSheetVisible && uiState.bitmap != null) {
+                SaveOptionsSheet(
+                    sheetState = saveOptionsSheetState,
+                    canOverwrite = uiState.selectedUri != null,
+                    onSaveCopyClick = {
+                        uiState.bitmap?.let { viewModel.saveBitmapToGallery(it) }
+                    },
+                    onOverwriteClick = requestOverwriteImage,
+                    onDismissRequest = { viewModel.setSaveOptionsSheetVisible(false) }
                 )
             }
 

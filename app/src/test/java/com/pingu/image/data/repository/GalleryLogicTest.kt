@@ -226,4 +226,13 @@ class GalleryLogicTest {
             ExportImageFormat.entries
         )
     }
+
+    @Test
+    fun `formatFromMimeType maps png webp and defaults to jpeg`() {
+        assertEquals(ExportImageFormat.PNG, formatFromMimeType("image/png"))
+        assertEquals(ExportImageFormat.WEBP, formatFromMimeType("image/webp"))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/jpeg"))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType(null))
+        assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/*"))
+    }
 }
