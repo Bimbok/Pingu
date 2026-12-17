@@ -267,12 +267,14 @@ fun ZoomableImageContainer(
                     withTransform({
                         translate(offsetXAnim.value, offsetYAnim.value)
                         scale(scaleAnim.value, scaleAnim.value, center)
-                        rotate(rotationDegrees, center)
-                        scale(
-                            scaleX = if (flipHorizontal) -1f else 1f,
-                            scaleY = if (flipVertical) -1f else 1f,
-                            pivot = center
-                        )
+                        if (!isShowingCompare) {
+                            rotate(rotationDegrees, center)
+                            scale(
+                                scaleX = if (flipHorizontal) -1f else 1f,
+                                scaleY = if (flipVertical) -1f else 1f,
+                                pivot = center
+                            )
+                        }
                     }) {
                         if (isTransparent) {
                             drawTransparencyCheckerboard(bounds)

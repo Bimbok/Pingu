@@ -111,8 +111,15 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     private var allGalleryImages: List<ImageData> = emptyList()
     private var favoriteGalleryImages: List<ImageData> = emptyList()
     private var galleryHasMoreImages: Boolean = true
-    private val undoStack = ArrayDeque<Bitmap>()
-    private val redoStack = ArrayDeque<Bitmap>()
+    private data class EditSnapshot(
+        val bitmap: Bitmap,
+        val rotationDegrees: Float,
+        val flipHorizontal: Boolean,
+        val flipVertical: Boolean
+    )
+
+    private val undoStack = ArrayDeque<EditSnapshot>()
+    private val redoStack = ArrayDeque<EditSnapshot>()
 
     init {
         loadRecentImages()
@@ -245,27 +252,38 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun rotateLeft() {
-        _uiState.update { it.copy(rotationDegrees = (it.rotationDegrees - 90f) % 360f) }
+        applyTransformUpdate { it.copy(rotationDegrees = (it.rotationDegrees - 90f) % 360f) }
     }
 
     fun rotateRight() {
-        _uiState.update { it.copy(rotationDegrees = (it.rotationDegrees + 90f) % 360f) }
+        applyTransformUpdate { it.copy(rotationDegrees = (it.rotationDegrees + 90f) % 360f) }
     }
 
     fun flipHorizontal() {
-        _uiState.update { it.copy(flipHorizontal = !it.flipHorizontal) }
+        applyTransformUpdate { it.copy(flipHorizontal = !it.flipHorizontal) }
     }
 
     fun flipVertical() {
-        _uiState.update { it.copy(flipVertical = !it.flipVertical) }
+        applyTransformUpdate { it.copy(flipVertical = !it.flipVertical) }
     }
 
-    fun resetTransformations() {
+    private inline fun applyTransformUpdate(transform: (ImageViewerUiState) -> ImageViewerUiState) {
+        val current = _uiState.value
+        val currentBitmap = current.bitmap ?: return
+        pushBounded(
+            undoStack,
+            EditSnapshot(
+                bitmap = currentBitmap,
+                rotationDegrees = current.rotationDegrees,
+                flipHorizontal = current.flipHorizontal,
+                flipVertical = current.flipVertical
+            )
+        )
+        redoStack.clear()
         _uiState.update {
-            it.copy(
-                rotationDegrees = 0f,
-                flipHorizontal = false,
-                flipVertical = false
+            transform(it).copy(
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
             )
         }
     }
@@ -315,9 +333,18 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
     }
 
     fun applyNewBitmap(newBitmap: Bitmap, message: String = "Image updated") {
-        val currentBitmap = _uiState.value.bitmap
+        val current = _uiState.value
+        val currentBitmap = current.bitmap
         if (currentBitmap != null && currentBitmap != newBitmap) {
-            pushBounded(undoStack, currentBitmap)
+            pushBounded(
+                undoStack,
+                EditSnapshot(
+                    bitmap = currentBitmap,
+                    rotationDegrees = current.rotationDegrees,
+                    flipHorizontal = current.flipHorizontal,
+                    flipVertical = current.flipVertical
+                )
+            )
             redoStack.clear()
         }
         _uiState.update {
@@ -346,19 +373,28 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         stepHistory(from = redoStack, to = undoStack, message = "Redone")
     }
 
-    private fun stepHistory(from: ArrayDeque<Bitmap>, to: ArrayDeque<Bitmap>, message: String) {
-        val currentBitmap = _uiState.value.bitmap ?: return
+    private fun stepHistory(from: ArrayDeque<EditSnapshot>, to: ArrayDeque<EditSnapshot>, message: String) {
+        val current = _uiState.value
+        val currentBitmap = current.bitmap ?: return
         if (from.isEmpty()) return
 
-        val targetBitmap = from.removeLast()
-        pushBounded(to, currentBitmap)
+        val target = from.removeLast()
+        pushBounded(
+            to,
+            EditSnapshot(
+                bitmap = currentBitmap,
+                rotationDegrees = current.rotationDegrees,
+                flipHorizontal = current.flipHorizontal,
+                flipVertical = current.flipVertical
+            )
+        )
 
         _uiState.update {
             it.copy(
-                bitmap = targetBitmap,
-                rotationDegrees = 0f,
-                flipHorizontal = false,
-                flipVertical = false,
+                bitmap = target.bitmap,
+                rotationDegrees = target.rotationDegrees,
+                flipHorizontal = target.flipHorizontal,
+                flipVertical = target.flipVertical,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 isCompareModeActive = if (undoStack.isEmpty() && redoStack.isEmpty()) false else it.isCompareModeActive,
@@ -367,11 +403,11 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         }
     }
 
-    private fun pushBounded(stack: ArrayDeque<Bitmap>, bitmap: Bitmap) {
+    private fun pushBounded(stack: ArrayDeque<EditSnapshot>, snapshot: EditSnapshot) {
         if (stack.size >= MAX_HISTORY_STEPS) {
             stack.removeFirst()
         }
-        stack.addLast(bitmap)
+        stack.addLast(snapshot)
     }
 
     private fun ImageViewerUiState.withResetSelection(

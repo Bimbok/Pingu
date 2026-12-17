@@ -247,12 +247,9 @@ fun ImageViewerScreen(
             ViewerTopBar(
                 visible = uiState.isHudVisible && !isEditOverlayActive,
                 title = uiState.metadata?.fileName ?: "",
-                isFavorite = uiState.isCurrentImageFavorite,
-                canFavorite = uiState.selectedUri != null,
-                onFavoriteToggle = { viewModel.toggleFavorite() },
+                hasSelectedImage = uiState.selectedUri != null,
                 showFavoritesOnly = uiState.showFavoritesOnly,
                 onFavoritesOnlyToggle = { viewModel.toggleFavoritesOnly() },
-                isAlbumFiltered = uiState.selectedAlbumBucketId != null,
                 onAlbumsClick = { viewModel.openAlbumsSheet() },
                 onSortClick = { viewModel.setSortDialogVisible(true) },
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
@@ -263,8 +260,6 @@ fun ImageViewerScreen(
                     launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                 },
                 onPickImageClick = openPhotoPicker,
-                canDelete = uiState.selectedUri != null,
-                onDeleteClick = { uiState.selectedUri?.let(requestDeleteImage) },
                 modifier = Modifier.align(Alignment.TopCenter)
             )
 
@@ -305,13 +300,14 @@ fun ImageViewerScreen(
 
                 ViewerBottomBar(
                     visible = uiState.isHudVisible && !isEditOverlayActive,
+                    hasSelectedImage = uiState.selectedUri != null,
+                    isFavorite = uiState.isCurrentImageFavorite,
                     onToolsClick = { viewModel.setToolsSheetVisible(true) },
-                    onRotateLeftClick = { viewModel.rotateLeft() },
-                    onRotateRightClick = { viewModel.rotateRight() },
                     onShareClick = {
                         launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
                     },
-                    onResetClick = { viewModel.resetTransformations() }
+                    onFavoriteToggle = { viewModel.toggleFavorite() },
+                    onDeleteClick = { uiState.selectedUri?.let(requestDeleteImage) }
                 )
             }
 
@@ -329,7 +325,8 @@ fun ImageViewerScreen(
                     onUndoClick = { viewModel.undo() },
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
-                    onRotateClick = { viewModel.rotateRight() },
+                    onRotateLeftClick = { viewModel.rotateLeft() },
+                    onRotateRightClick = { viewModel.rotateRight() },
                     onMirrorClick = { viewModel.flipHorizontal() },
                     onWallpaperClick = {
                         launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")

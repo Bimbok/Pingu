@@ -16,7 +16,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderOpen
@@ -49,12 +48,9 @@ import androidx.compose.ui.unit.dp
 fun ViewerTopBar(
     visible: Boolean,
     title: String,
-    isFavorite: Boolean,
-    canFavorite: Boolean,
-    onFavoriteToggle: () -> Unit,
+    hasSelectedImage: Boolean,
     showFavoritesOnly: Boolean,
     onFavoritesOnlyToggle: () -> Unit,
-    isAlbumFiltered: Boolean,
     onAlbumsClick: () -> Unit,
     onSortClick: () -> Unit,
     onThemeClick: () -> Unit,
@@ -63,8 +59,6 @@ fun ViewerTopBar(
     onDetailsClick: () -> Unit,
     onSetAsWallpaper: () -> Unit,
     onPickImageClick: () -> Unit,
-    canDelete: Boolean,
-    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -100,21 +94,6 @@ fun ViewerTopBar(
                 )
 
                 ViewerIconButton(
-                    icon = Icons.Default.FolderOpen,
-                    contentDescription = "Albums",
-                    onClick = onAlbumsClick,
-                    tint = if (isAlbumFiltered) MaterialTheme.colorScheme.primary else Color.White
-                )
-
-                ViewerIconButton(
-                    icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
-                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
-                    onClick = onFavoriteToggle,
-                    enabled = canFavorite,
-                    tint = if (isFavorite) Color(0xFFFF4D6D) else Color.White
-                )
-
-                ViewerIconButton(
                     icon = Icons.Default.Palette,
                     contentDescription = "Theme Settings",
                     onClick = onThemeClick
@@ -124,6 +103,7 @@ fun ViewerTopBar(
                     expanded = menuExpanded,
                     onDismiss = { menuExpanded = false },
                     onMenuClick = { menuExpanded = true },
+                    hasSelectedImage = hasSelectedImage,
                     showFavoritesOnly = showFavoritesOnly,
                     onFavoritesOnlyToggle = onFavoritesOnlyToggle,
                     onAlbumsClick = onAlbumsClick,
@@ -132,9 +112,7 @@ fun ViewerTopBar(
                     isSlideshowActive = isSlideshowActive,
                     onDetailsClick = onDetailsClick,
                     onSetAsWallpaper = onSetAsWallpaper,
-                    onPickImageClick = onPickImageClick,
-                    canDelete = canDelete,
-                    onDeleteClick = onDeleteClick
+                    onPickImageClick = onPickImageClick
                 )
             }
         }
@@ -146,6 +124,7 @@ private fun BoxMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
     onMenuClick: () -> Unit,
+    hasSelectedImage: Boolean,
     showFavoritesOnly: Boolean,
     onFavoritesOnlyToggle: () -> Unit,
     onAlbumsClick: () -> Unit,
@@ -154,9 +133,7 @@ private fun BoxMenu(
     isSlideshowActive: Boolean,
     onDetailsClick: () -> Unit,
     onSetAsWallpaper: () -> Unit,
-    onPickImageClick: () -> Unit,
-    canDelete: Boolean,
-    onDeleteClick: () -> Unit
+    onPickImageClick: () -> Unit
 ) {
     Box {
         ViewerIconButton(
@@ -222,7 +199,7 @@ private fun BoxMenu(
             ViewerDropdownItem(
                 label = "Details",
                 icon = Icons.Default.Info,
-                enabled = canDelete,
+                enabled = hasSelectedImage,
                 onClick = {
                     onDismiss()
                     onDetailsClick()
@@ -235,16 +212,6 @@ private fun BoxMenu(
                 onClick = {
                     onDismiss()
                     onSetAsWallpaper()
-                }
-            )
-
-            ViewerDropdownItem(
-                label = "Delete",
-                icon = Icons.Default.DeleteOutline,
-                enabled = canDelete,
-                onClick = {
-                    onDismiss()
-                    onDeleteClick()
                 }
             )
         }

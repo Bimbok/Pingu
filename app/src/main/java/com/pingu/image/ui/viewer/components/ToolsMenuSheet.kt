@@ -14,6 +14,7 @@ import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixHigh
@@ -61,7 +62,8 @@ fun ToolsMenuSheet(
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
-    onRotateClick: () -> Unit,
+    onRotateLeftClick: () -> Unit,
+    onRotateRightClick: () -> Unit,
     onMirrorClick: () -> Unit,
     onWallpaperClick: () -> Unit,
     onDismissRequest: () -> Unit
@@ -76,7 +78,8 @@ fun ToolsMenuSheet(
         ToolItem("undo", "Undo", Icons.AutoMirrored.Filled.Undo, canUndo, onUndoClick),
         ToolItem("redo", "Redo", Icons.AutoMirrored.Filled.Redo, canRedo, onRedoClick),
         ToolItem("compare", "Compare", Icons.Default.Compare, canUndo, onCompareClick),
-        ToolItem("rotate", "Rotate", Icons.AutoMirrored.Filled.RotateRight, true, onRotateClick),
+        ToolItem("rotate_left", "Rotate Left", Icons.AutoMirrored.Filled.RotateLeft, true, onRotateLeftClick),
+        ToolItem("rotate_right", "Rotate Right", Icons.AutoMirrored.Filled.RotateRight, true, onRotateRightClick),
         ToolItem("mirror", "Mirror", Icons.Default.Flip, true, onMirrorClick),
         ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, true, onWallpaperClick)
     )

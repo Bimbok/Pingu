@@ -12,10 +12,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.RotateLeft
-import androidx.compose.material.icons.automirrored.filled.RotateRight
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.GridView
-import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -25,16 +25,18 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 
 @Composable
 fun ViewerBottomBar(
     visible: Boolean,
+    hasSelectedImage: Boolean,
+    isFavorite: Boolean,
     onToolsClick: () -> Unit,
-    onRotateLeftClick: () -> Unit,
-    onRotateRightClick: () -> Unit,
     onShareClick: () -> Unit,
-    onResetClick: () -> Unit,
+    onFavoriteToggle: () -> Unit,
+    onDeleteClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     AnimatedVisibility(
@@ -74,27 +76,25 @@ fun ViewerBottomBar(
                 }
 
                 ViewerIconButton(
-                    icon = Icons.AutoMirrored.Filled.RotateLeft,
-                    contentDescription = "Rotate Left",
-                    onClick = onRotateLeftClick
-                )
-
-                ViewerIconButton(
-                    icon = Icons.AutoMirrored.Filled.RotateRight,
-                    contentDescription = "Rotate Right",
-                    onClick = onRotateRightClick
-                )
-
-                ViewerIconButton(
                     icon = Icons.Default.Share,
                     contentDescription = "Share Image",
-                    onClick = onShareClick
+                    onClick = onShareClick,
+                    enabled = hasSelectedImage
                 )
 
                 ViewerIconButton(
-                    icon = Icons.Default.RestartAlt,
-                    contentDescription = "Reset View",
-                    onClick = onResetClick
+                    icon = if (isFavorite) Icons.Default.Favorite else Icons.Default.FavoriteBorder,
+                    contentDescription = if (isFavorite) "Remove from Favorites" else "Add to Favorites",
+                    onClick = onFavoriteToggle,
+                    enabled = hasSelectedImage,
+                    tint = if (isFavorite) Color(0xFFFF4D6D) else Color.White
+                )
+
+                ViewerIconButton(
+                    icon = Icons.Default.DeleteOutline,
+                    contentDescription = "Delete Image",
+                    onClick = onDeleteClick,
+                    enabled = hasSelectedImage
                 )
             }
         }
