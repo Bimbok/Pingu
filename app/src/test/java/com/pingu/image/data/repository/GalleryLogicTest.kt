@@ -275,4 +275,20 @@ class GalleryLogicTest {
         assertTrue(ImageFilter.entries.any { it.category == FilterCategory.DOCUMENT })
         assertTrue(ImageFilter.entries.any { it.category == FilterCategory.PHOTO })
     }
+
+    @Test
+    fun `hasTransparentAlpha detects transparent corners and ignores opaque pixels`() {
+        val opaque = IntArray(16) { 0xFF112233.toInt() }
+        assertFalse(hasTransparentAlpha(opaque, 4, 4))
+
+        val transparentCorner = IntArray(16) { 0xFF112233.toInt() }.apply {
+            this[0] = 0x00000000
+        }
+        assertTrue(hasTransparentAlpha(transparentCorner, 4, 4))
+
+        val semiTransparentCenter = IntArray(16) { 0xFF112233.toInt() }.apply {
+            this[5] = 0x80112233.toInt()
+        }
+        assertTrue(hasTransparentAlpha(semiTransparentCenter, 4, 4))
+    }
 }

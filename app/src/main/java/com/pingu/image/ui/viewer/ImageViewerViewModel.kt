@@ -398,7 +398,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
 
     fun saveBitmapToGallery(
         bitmap: Bitmap,
-        format: ExportImageFormat = ExportImageFormat.JPEG,
+        format: ExportImageFormat? = null,
         quality: Int = 95,
         stripExif: Boolean = true
     ) {
@@ -412,17 +412,22 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                     flipVertical = exportState.flipVertical
                 )
                 try {
+                    val resolvedFormat = format ?: if (processingRepository.hasTransparentPixels(exportBitmap)) {
+                        ExportImageFormat.PNG
+                    } else {
+                        ExportImageFormat.JPEG
+                    }
                     val fileName = "Pingu_${System.currentTimeMillis()}"
                     val uri = processingRepository.saveBitmapToGallery(
                         bitmap = exportBitmap,
                         fileName = fileName,
-                        format = format,
+                        format = resolvedFormat,
                         quality = quality,
                         stripExif = stripExif,
                         sourceUri = exportState.selectedUri
                     )
                     if (uri != null) {
-                        _uiState.update { it.copy(toastMessage = "Saved ${format.label} to Pictures/Pingu") }
+                        _uiState.update { it.copy(toastMessage = "Saved ${resolvedFormat.label} to Pictures/Pingu") }
                         loadRecentImages()
                     } else {
                         _uiState.update { it.copy(toastMessage = "Could not save image") }
@@ -452,6 +457,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 flipHorizontal = state.flipHorizontal,
                 flipVertical = state.flipVertical
             )
+            if (format == ExportImageFormat.JPEG && processingRepository.hasTransparentPixels(exportBitmap)) {
+                if (exportBitmap !== bitmap) exportBitmap.recycle()
+                return OverwriteImageResult.Failure(
+                    "JPEG does not support transparency; use Save a copy for PNG"
+                )
+            }
             val result = processingRepository.overwriteImage(
                 targetUri = targetUri,
                 bitmap = exportBitmap,
@@ -516,9 +527,12 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 flipVertical = state.flipVertical
             )
             try {
-                processingRepository.cacheBitmapForSharing(exportBitmap)?.let { uri ->
-                    ExportedImage(uri = uri, mimeType = "image/jpeg")
+                val shareFormat = if (processingRepository.hasTransparentPixels(exportBitmap)) {
+                    ExportImageFormat.PNG
+                } else {
+                    ExportImageFormat.JPEG
                 }
+                processingRepository.cacheBitmapForSharing(exportBitmap, shareFormat)
             } finally {
                 if (exportBitmap !== bitmap) exportBitmap.recycle()
             }

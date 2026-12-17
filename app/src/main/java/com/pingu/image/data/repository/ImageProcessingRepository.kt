@@ -26,6 +26,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.core.content.FileProvider
 import androidx.exifinterface.media.ExifInterface
 import com.pingu.image.data.model.ExportImageFormat
+import com.pingu.image.data.model.ExportedImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
@@ -251,9 +252,19 @@ class ImageProcessingRepository(private val context: Context) {
     }
 
     /**
+     * Checks whether [bitmap] actually contains any non-opaque pixel (e.g. circle/lasso crops or transparent PNGs).
+     */
+    suspend fun hasTransparentPixels(bitmap: Bitmap): Boolean = withContext(Dispatchers.Default) {
+        hasTransparentAlphaPixels(bitmap)
+    }
+
+    /**
      * Writes an edited bitmap to a private cache file that can be shared through FileProvider.
      */
-    suspend fun cacheBitmapForSharing(bitmap: Bitmap): Uri? = withContext(Dispatchers.IO) {
+    suspend fun cacheBitmapForSharing(
+        bitmap: Bitmap,
+        format: ExportImageFormat = ExportImageFormat.JPEG
+    ): ExportedImage? = withContext(Dispatchers.IO) {
         val directory = File(context.cacheDir, SHARED_IMAGE_DIRECTORY)
         if ((!directory.exists() && !directory.mkdirs()) || !directory.isDirectory) {
             return@withContext null
@@ -266,18 +277,21 @@ class ImageProcessingRepository(private val context: Context) {
             }
         }
 
-        val outputFile = File(directory, "Pingu_$now.jpg")
+        val outputFile = File(directory, "Pingu_$now.${format.extension}")
         try {
+            val compressFormat = toAndroidCompressFormat(format)
+            val quality = if (format == ExportImageFormat.PNG) 100 else 95
             FileOutputStream(outputFile).use { output ->
-                if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 95, output)) {
+                if (!bitmap.compress(compressFormat, quality, output)) {
                     throw IOException("Could not encode image")
                 }
             }
-            FileProvider.getUriForFile(
+            val uri = FileProvider.getUriForFile(
                 context,
                 "${context.packageName}.fileprovider",
                 outputFile
             )
+            ExportedImage(uri = uri, mimeType = format.mimeType)
         } catch (e: Throwable) {
             e.printStackTrace()
             outputFile.delete()
@@ -519,6 +533,30 @@ class ImageProcessingRepository(private val context: Context) {
     companion object {
         private const val SHARED_IMAGE_DIRECTORY = "shared_images"
         private const val SHARED_IMAGE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+        internal fun hasTransparentAlphaPixels(bitmap: Bitmap): Boolean {
+            if (bitmap.isRecycled || !bitmap.hasAlpha() || bitmap.width <= 0 || bitmap.height <= 0) {
+                return false
+            }
+            val w = bitmap.width
+            val h = bitmap.height
+            val cornerCoords = arrayOf(0 to 0, (w - 1) to 0, 0 to (h - 1), (w - 1) to (h - 1))
+            for ((cx, cy) in cornerCoords) {
+                if (((bitmap.getPixel(cx, cy) ushr 24) and 0xFF) < 255) {
+                    return true
+                }
+            }
+            val sw = minOf(w, 128)
+            val sh = minOf(h, 128)
+            val sample = if (sw == w && sh == h) bitmap else Bitmap.createScaledBitmap(bitmap, sw, sh, false)
+            return try {
+                val pixels = IntArray(sw * sh)
+                sample.getPixels(pixels, 0, sw, 0, 0, sw, sh)
+                hasTransparentAlpha(pixels, sw, sh)
+            } finally {
+                if (sample !== bitmap) sample.recycle()
+            }
+        }
 
         internal fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
             val w = bitmap.width

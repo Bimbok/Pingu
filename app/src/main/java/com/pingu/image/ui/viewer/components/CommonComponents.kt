@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
@@ -111,6 +112,42 @@ fun DrawScope.drawFittedImage(
         dstSize = IntSize(bounds.drawWidth.toInt(), bounds.drawHeight.toInt()),
         colorFilter = colorFilter
     )
+}
+
+fun DrawScope.drawTransparencyCheckerboard(bounds: ImageFitBounds) {
+    if (bounds.drawWidth <= 0f || bounds.drawHeight <= 0f) return
+    val cell = 14.dp.toPx().coerceAtLeast(8f)
+    val startX = bounds.offsetX
+    val startY = bounds.offsetY
+    val endX = startX + bounds.drawWidth
+    val endY = startY + bounds.drawHeight
+
+    drawRect(
+        color = Color(0xFF1A1A1A),
+        topLeft = Offset(startX, startY),
+        size = Size(bounds.drawWidth, bounds.drawHeight)
+    )
+    val altColor = Color(0xFF292929)
+    var row = 0
+    var y = startY
+    while (y < endY) {
+        val h = minOf(cell, endY - y)
+        var col = 0
+        var x = startX
+        while (x < endX) {
+            if ((row + col) and 1 == 1) {
+                drawRect(
+                    color = altColor,
+                    topLeft = Offset(x, y),
+                    size = Size(minOf(cell, endX - x), h)
+                )
+            }
+            x += cell
+            col++
+        }
+        y += cell
+        row++
+    }
 }
 
 private val twoDecimalFormat = ThreadLocal.withInitial { DecimalFormat("#.##") }

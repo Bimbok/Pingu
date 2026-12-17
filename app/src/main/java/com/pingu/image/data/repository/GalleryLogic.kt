@@ -236,4 +236,32 @@ fun thresholdDocumentBw(luminance: Int): Int = when {
     else -> (((luminance - 122) * 255f) / 60f).toInt().coerceIn(0, 255)
 }
 
+/**
+ * Returns true if any pixel in [pixels] has non-opaque alpha (< 255), checking corners first.
+ */
+fun hasTransparentAlpha(pixels: IntArray, width: Int, height: Int): Boolean {
+    if (pixels.isEmpty() || width <= 0 || height <= 0) return false
+    val corners = intArrayOf(
+        0,
+        (width - 1).coerceAtLeast(0),
+        ((height - 1) * width).coerceAtLeast(0),
+        (height * width - 1).coerceAtLeast(0)
+    )
+    for (idx in corners) {
+        if (idx in pixels.indices && ((pixels[idx] ushr 24) and 0xFF) < 255) {
+            return true
+        }
+    }
+    val step = maxOf(1, pixels.size / 4096)
+    var i = 0
+    while (i < pixels.size) {
+        if (((pixels[i] ushr 24) and 0xFF) < 255) {
+            return true
+        }
+        i += step
+    }
+    return false
+}
+
+
 

@@ -57,9 +57,15 @@ fun ImageCompressDialog(
     var selectedPreset by remember { mutableStateOf("medium") }
     var qualityPercent by remember { mutableIntStateOf(60) }
     var scaleRatio by remember { mutableFloatStateOf(0.85f) }
-    var selectedFormat by remember { mutableStateOf(ExportImageFormat.JPEG) }
+    var selectedFormat by remember(bitmap) { mutableStateOf(ExportImageFormat.JPEG) }
     var lockAspect by remember { mutableStateOf(true) }
     var stripExif by remember { mutableStateOf(true) }
+
+    LaunchedEffect(bitmap) {
+        if (repository.hasTransparentPixels(bitmap)) {
+            selectedFormat = ExportImageFormat.PNG
+        }
+    }
 
     var widthText by remember(bitmap) {
         mutableStateOf((bitmap.width * 0.85f).roundToInt().coerceAtLeast(1).toString())
