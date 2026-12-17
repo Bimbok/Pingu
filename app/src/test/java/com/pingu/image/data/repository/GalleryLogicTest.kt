@@ -1,7 +1,9 @@
 package com.pingu.image.data.repository
 
 import com.pingu.image.data.model.ExportImageFormat
+import com.pingu.image.data.model.FilterCategory
 import com.pingu.image.data.model.GallerySortOrder
+import com.pingu.image.data.model.ImageFilter
 import com.pingu.image.data.model.SlideshowConfig
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -234,5 +236,43 @@ class GalleryLogicTest {
         assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/jpeg"))
         assertEquals(ExportImageFormat.JPEG, formatFromMimeType(null))
         assertEquals(ExportImageFormat.JPEG, formatFromMimeType("image/*"))
+    }
+
+    @Test
+    fun `normalizeDocumentChannel whitens shadowed paper and keeps dark ink dark`() {
+        assertEquals(255, normalizeDocumentChannel(pixelValue = 110, bgValue = 110))
+        val ink = normalizeDocumentChannel(pixelValue = 25, bgValue = 110)
+        assertTrue(ink < 50)
+    }
+
+    @Test
+    fun `thresholdDocumentBw produces crisp black and white with smooth edge ramp`() {
+        assertEquals(255, thresholdDocumentBw(200))
+        assertEquals(0, thresholdDocumentBw(100))
+        val mid = thresholdDocumentBw(152)
+        assertTrue(mid in 1..254)
+    }
+
+    @Test
+    fun `buildFilterColorMatrix returns 4x5 matrix for matrix filters and null for pixel filters`() {
+        assertNull(buildFilterColorMatrix(ImageFilter.ORIGINAL))
+        assertNull(buildFilterColorMatrix(ImageFilter.DOC_CLEAN))
+        assertNull(buildFilterColorMatrix(ImageFilter.DOC_BW))
+        assertNull(buildFilterColorMatrix(ImageFilter.SHARPEN))
+
+        val invert = buildFilterColorMatrix(ImageFilter.INVERT)!!
+        assertEquals(20, invert.size)
+        assertEquals(-1f, invert[0], 0.0001f)
+        assertEquals(255f, invert[4], 0.0001f)
+
+        val sepia = buildFilterColorMatrix(ImageFilter.SEPIA)!!
+        assertEquals(20, sepia.size)
+        assertEquals(0.393f, sepia[0], 0.0001f)
+    }
+
+    @Test
+    fun `image filters include document and photo presets`() {
+        assertTrue(ImageFilter.entries.any { it.category == FilterCategory.DOCUMENT })
+        assertTrue(ImageFilter.entries.any { it.category == FilterCategory.PHOTO })
     }
 }

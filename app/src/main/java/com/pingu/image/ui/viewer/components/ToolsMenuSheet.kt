@@ -16,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
@@ -56,6 +57,7 @@ fun ToolsMenuSheet(
     onLassoCropClick: () -> Unit,
     onMarkupClick: () -> Unit,
     onAdjustClick: () -> Unit,
+    onFiltersClick: () -> Unit,
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
@@ -66,6 +68,7 @@ fun ToolsMenuSheet(
 ) {
     val tools = listOf(
         ToolItem("markup", "Blur / Markup", Icons.Default.BlurOn, true, onMarkupClick),
+        ToolItem("filters", "Filters", Icons.Default.AutoFixHigh, true, onFiltersClick),
         ToolItem("adjust", "Adjust", Icons.Default.Tune, true, onAdjustClick),
         ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, true, onShapeCropClick),
         ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, true, onLassoCropClick),

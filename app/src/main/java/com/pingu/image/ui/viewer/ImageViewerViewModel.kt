@@ -48,6 +48,7 @@ data class ImageViewerUiState(
     val isLassoCropActive: Boolean = false,
     val isMarkupActive: Boolean = false,
     val isColorAdjustActive: Boolean = false,
+    val isFilterActive: Boolean = false,
     val isCompareModeActive: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
@@ -305,6 +306,10 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         _uiState.update { it.copy(isColorAdjustActive = active) }
     }
 
+    fun setFilterActive(active: Boolean) {
+        _uiState.update { it.copy(isFilterActive = active) }
+    }
+
     fun setCompareModeActive(active: Boolean) {
         _uiState.update { it.copy(isCompareModeActive = active) }
     }
@@ -325,6 +330,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
                 isLassoCropActive = false,
                 isMarkupActive = false,
                 isColorAdjustActive = false,
+                isFilterActive = false,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty(),
                 toastMessage = message
@@ -384,6 +390,7 @@ class ImageViewerViewModel(application: Application) : AndroidViewModel(applicat
         isLassoCropActive = false,
         isMarkupActive = false,
         isColorAdjustActive = false,
+        isFilterActive = false,
         isCompareModeActive = false,
         canUndo = false,
         canRedo = false

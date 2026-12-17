@@ -53,6 +53,29 @@ enum class ExportImageFormat(
     WEBP("WebP", "webp", "image/webp")
 }
 
+enum class FilterCategory {
+    DOCUMENT,
+    PHOTO
+}
+
+enum class ImageFilter(
+    val label: String,
+    val category: FilterCategory?
+) {
+    ORIGINAL("Original", null),
+    DOC_CLEAN("Doc Clean", FilterCategory.DOCUMENT),
+    MAGIC_COLOR("Magic Color", FilterCategory.DOCUMENT),
+    DOC_BW("Doc B&W", FilterCategory.DOCUMENT),
+    DOC_GRAYSCALE("Grayscale", FilterCategory.DOCUMENT),
+    SHARPEN("Sharpen", FilterCategory.DOCUMENT),
+    AUTO_VIVID("Vivid", FilterCategory.PHOTO),
+    HIGH_CONTRAST("Contrast", FilterCategory.PHOTO),
+    WARM("Warm", FilterCategory.PHOTO),
+    COOL("Cool", FilterCategory.PHOTO),
+    SEPIA("Sepia", FilterCategory.PHOTO),
+    INVERT("Invert", FilterCategory.PHOTO)
+}
+
 /**
  * Comprehensive EXIF and File Metadata extracted from an image.
  */

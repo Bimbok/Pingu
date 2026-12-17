@@ -49,6 +49,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.pingu.image.ui.viewer.components.AlbumsSheet
 import com.pingu.image.ui.viewer.components.ColorAdjustOverlay
 import com.pingu.image.ui.viewer.components.CompareControlBar
+import com.pingu.image.ui.viewer.components.FilterOverlay
 import com.pingu.image.ui.viewer.components.FloatingActionPillButton
 import com.pingu.image.ui.viewer.components.GallerySortDialog
 import com.pingu.image.ui.viewer.components.ImageCompressDialog
@@ -172,7 +173,11 @@ fun ImageViewerScreen(
     val albumsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saveOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val isEditOverlayActive =
-        uiState.isShapeCropActive || uiState.isLassoCropActive || uiState.isMarkupActive || uiState.isColorAdjustActive
+        uiState.isShapeCropActive ||
+            uiState.isLassoCropActive ||
+            uiState.isMarkupActive ||
+            uiState.isColorAdjustActive ||
+            uiState.isFilterActive
     val isShowingOriginal =
         (isLongPressComparing || isHoldCompareButtonPressed) && uiState.canUndo && uiState.originalBitmap != null
 
@@ -320,6 +325,7 @@ fun ImageViewerScreen(
                     onLassoCropClick = { viewModel.setLassoCropActive(true) },
                     onMarkupClick = { viewModel.setMarkupActive(true) },
                     onAdjustClick = { viewModel.setColorAdjustActive(true) },
+                    onFiltersClick = { viewModel.setFilterActive(true) },
                     onUndoClick = { viewModel.undo() },
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
@@ -459,6 +465,15 @@ private fun ViewerCanvasContent(
                 repository = viewModel.processingRepository,
                 onAdjustApplied = { viewModel.applyNewBitmap(it, "Adjustments Applied") },
                 onCancel = { viewModel.setColorAdjustActive(false) }
+            )
+        }
+        uiState.isFilterActive && activeBitmap != null -> {
+            FilterOverlay(
+                bitmap = activeBitmap,
+                onFilterApplied = { updated, filter ->
+                    viewModel.applyNewBitmap(updated, "${filter.label} Filter Applied")
+                },
+                onCancel = { viewModel.setFilterActive(false) }
             )
         }
         else -> {

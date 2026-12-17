@@ -516,63 +516,61 @@ class ImageProcessingRepository(private val context: Context) {
         result
     }
 
-    private fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
-        val w = bitmap.width
-        val h = bitmap.height
-        if (w < 3 || h < 3 || radius < 1) return
-
-        val pixels = IntArray(w * h)
-        val temp = IntArray(w * h)
-        bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
-
-        val windowSize = radius * 2 + 1
-        // Horizontal pass
-        for (y in 0 until h) {
-            val rowOffset = y * w
-            for (x in 0 until w) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (dx in -radius..radius) {
-                    val sx = (x + dx).coerceIn(0, w - 1)
-                    val p = pixels[rowOffset + sx]
-                    a += (p ushr 24) and 0xFF
-                    r += (p ushr 16) and 0xFF
-                    g += (p ushr 8) and 0xFF
-                    b += p and 0xFF
-                }
-                temp[rowOffset + x] =
-                    ((a / windowSize) shl 24) or
-                        ((r / windowSize) shl 16) or
-                        ((g / windowSize) shl 8) or
-                        (b / windowSize)
-            }
-        }
-
-        // Vertical pass
-        for (x in 0 until w) {
-            for (y in 0 until h) {
-                var a = 0; var r = 0; var g = 0; var b = 0
-                for (dy in -radius..radius) {
-                    val sy = (y + dy).coerceIn(0, h - 1)
-                    val p = temp[sy * w + x]
-                    a += (p ushr 24) and 0xFF
-                    r += (p ushr 16) and 0xFF
-                    g += (p ushr 8) and 0xFF
-                    b += p and 0xFF
-                }
-                pixels[y * w + x] =
-                    ((a / windowSize) shl 24) or
-                        ((r / windowSize) shl 16) or
-                        ((g / windowSize) shl 8) or
-                        (b / windowSize)
-            }
-        }
-
-        bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
-    }
-
     companion object {
         private const val SHARED_IMAGE_DIRECTORY = "shared_images"
         private const val SHARED_IMAGE_MAX_AGE_MS = 24L * 60L * 60L * 1000L
+
+        internal fun boxBlurInPlace(bitmap: Bitmap, radius: Int) {
+            val w = bitmap.width
+            val h = bitmap.height
+            if (w < 3 || h < 3 || radius < 1) return
+
+            val pixels = IntArray(w * h)
+            val temp = IntArray(w * h)
+            bitmap.getPixels(pixels, 0, w, 0, 0, w, h)
+
+            val windowSize = radius * 2 + 1
+            for (y in 0 until h) {
+                val rowOffset = y * w
+                for (x in 0 until w) {
+                    var a = 0; var r = 0; var g = 0; var b = 0
+                    for (dx in -radius..radius) {
+                        val sx = (x + dx).coerceIn(0, w - 1)
+                        val p = pixels[rowOffset + sx]
+                        a += (p ushr 24) and 0xFF
+                        r += (p ushr 16) and 0xFF
+                        g += (p ushr 8) and 0xFF
+                        b += p and 0xFF
+                    }
+                    temp[rowOffset + x] =
+                        ((a / windowSize) shl 24) or
+                            ((r / windowSize) shl 16) or
+                            ((g / windowSize) shl 8) or
+                            (b / windowSize)
+                }
+            }
+
+            for (x in 0 until w) {
+                for (y in 0 until h) {
+                    var a = 0; var r = 0; var g = 0; var b = 0
+                    for (dy in -radius..radius) {
+                        val sy = (y + dy).coerceIn(0, h - 1)
+                        val p = temp[sy * w + x]
+                        a += (p ushr 24) and 0xFF
+                        r += (p ushr 16) and 0xFF
+                        g += (p ushr 8) and 0xFF
+                        b += p and 0xFF
+                    }
+                    pixels[y * w + x] =
+                        ((a / windowSize) shl 24) or
+                            ((r / windowSize) shl 16) or
+                            ((g / windowSize) shl 8) or
+                            (b / windowSize)
+                }
+            }
+
+            bitmap.setPixels(pixels, 0, w, 0, 0, w, h)
+        }
 
         @Suppress("DEPRECATION")
         private val PRESERVED_EXIF_TAGS = arrayOf(
