@@ -253,6 +253,7 @@ fun ImageViewerScreen(
                 onThemeClick = { viewModel.setThemeDialogVisible(true) },
                 onSlideshowToggle = { viewModel.toggleSlideshow() },
                 isSlideshowActive = uiState.isSlideshowActive,
+                onDetailsClick = { viewModel.setDetailsSheetVisible(true) },
                 onSetAsWallpaper = {
                     launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                 },
@@ -302,7 +303,9 @@ fun ImageViewerScreen(
                     onToolsClick = { viewModel.setToolsSheetVisible(true) },
                     onRotateLeftClick = { viewModel.rotateLeft() },
                     onRotateRightClick = { viewModel.rotateRight() },
-                    onFlipHorizontalClick = { viewModel.flipHorizontal() },
+                    onShareClick = {
+                        launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
+                    },
                     onResetClick = { viewModel.resetTransformations() }
                 )
             }
@@ -321,10 +324,7 @@ fun ImageViewerScreen(
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
                     onRotateClick = { viewModel.rotateRight() },
-                    onInfoClick = { viewModel.setDetailsSheetVisible(true) },
-                    onShareClick = {
-                        launchEditedImageAction(Intent.ACTION_SEND, "Share Image via", "Could not share image")
-                    },
+                    onMirrorClick = { viewModel.flipHorizontal() },
                     onWallpaperClick = {
                         launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
                     },

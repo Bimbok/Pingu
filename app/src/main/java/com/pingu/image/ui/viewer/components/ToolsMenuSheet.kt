@@ -21,8 +21,7 @@ import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -61,8 +60,7 @@ fun ToolsMenuSheet(
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
     onRotateClick: () -> Unit,
-    onInfoClick: () -> Unit,
-    onShareClick: () -> Unit,
+    onMirrorClick: () -> Unit,
     onWallpaperClick: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
@@ -75,9 +73,8 @@ fun ToolsMenuSheet(
         ToolItem("undo", "Undo", Icons.AutoMirrored.Filled.Undo, canUndo, onUndoClick),
         ToolItem("redo", "Redo", Icons.AutoMirrored.Filled.Redo, canRedo, onRedoClick),
         ToolItem("compare", "Compare", Icons.Default.Compare, canUndo, onCompareClick),
-        ToolItem("rotate", "Rotate/Flip", Icons.AutoMirrored.Filled.RotateRight, true, onRotateClick),
-        ToolItem("details", "Details", Icons.Default.Info, true, onInfoClick),
-        ToolItem("share", "Share", Icons.Default.Share, true, onShareClick),
+        ToolItem("rotate", "Rotate", Icons.AutoMirrored.Filled.RotateRight, true, onRotateClick),
+        ToolItem("mirror", "Mirror", Icons.Default.Flip, true, onMirrorClick),
         ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, true, onWallpaperClick)
     )
 

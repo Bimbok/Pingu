@@ -14,9 +14,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
-import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.GridView
 import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -33,7 +33,7 @@ fun ViewerBottomBar(
     onToolsClick: () -> Unit,
     onRotateLeftClick: () -> Unit,
     onRotateRightClick: () -> Unit,
-    onFlipHorizontalClick: () -> Unit,
+    onShareClick: () -> Unit,
     onResetClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -86,9 +86,9 @@ fun ViewerBottomBar(
                 )
 
                 ViewerIconButton(
-                    icon = Icons.Default.Flip,
-                    contentDescription = "Flip Horizontal",
-                    onClick = onFlipHorizontalClick
+                    icon = Icons.Default.Share,
+                    contentDescription = "Share Image",
+                    onClick = onShareClick
                 )
 
                 ViewerIconButton(

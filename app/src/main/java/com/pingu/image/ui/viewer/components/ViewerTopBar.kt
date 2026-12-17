@@ -19,6 +19,7 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.FavoriteBorder
 import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Slideshow
@@ -55,6 +56,7 @@ fun ViewerTopBar(
     onThemeClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
+    onDetailsClick: () -> Unit,
     onSetAsWallpaper: () -> Unit,
     onPickImageClick: () -> Unit,
     canDelete: Boolean,
@@ -124,6 +126,7 @@ fun ViewerTopBar(
                     onSortClick = onSortClick,
                     onSlideshowToggle = onSlideshowToggle,
                     isSlideshowActive = isSlideshowActive,
+                    onDetailsClick = onDetailsClick,
                     onSetAsWallpaper = onSetAsWallpaper,
                     onPickImageClick = onPickImageClick,
                     canDelete = canDelete,
@@ -145,6 +148,7 @@ private fun BoxMenu(
     onSortClick: () -> Unit,
     onSlideshowToggle: () -> Unit,
     isSlideshowActive: Boolean,
+    onDetailsClick: () -> Unit,
     onSetAsWallpaper: () -> Unit,
     onPickImageClick: () -> Unit,
     canDelete: Boolean,
@@ -226,6 +230,18 @@ private fun BoxMenu(
                 onClick = {
                     onDismiss()
                     onSlideshowToggle()
+                }
+            )
+
+            DropdownMenuItem(
+                text = { Text("Details") },
+                leadingIcon = {
+                    Icon(Icons.Default.Info, contentDescription = null)
+                },
+                enabled = canDelete,
+                onClick = {
+                    onDismiss()
+                    onDetailsClick()
                 }
             )
 
