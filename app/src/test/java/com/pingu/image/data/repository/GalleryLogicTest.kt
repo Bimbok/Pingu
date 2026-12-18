@@ -299,4 +299,27 @@ class GalleryLogicTest {
         assertEquals(100f, computeRoundedCornerRadius(400f, 200f, 1.5f), 0.0001f)
         assertEquals(0f, computeRoundedCornerRadius(0f, 200f, 0.5f), 0.0001f)
     }
+
+    @Test
+    fun `computeArrowHeadPoints returns symmetric wings behind endpoint`() {
+        val head = computeArrowHeadPoints(0f, 0f, 100f, 0f, strokePx = 10f)!!
+        assertTrue(head.leftX < 100f && head.rightX < 100f)
+        assertEquals(head.leftX, head.rightX, 0.001f)
+        assertEquals(-head.rightY, head.leftY, 0.001f)
+
+        val shortHead = computeArrowHeadPoints(0f, 0f, 5f, 0f, strokePx = 10f)!!
+        assertTrue(shortHead.leftX in 0f..5f && shortHead.rightX in 0f..5f)
+        assertNull(computeArrowHeadPoints(10f, 10f, 10.5f, 10.5f, strokePx = 10f))
+    }
+
+    @Test
+    fun `computeWatermarkTileStep enforces minimum tile spacing`() {
+        val (wideX, wideY) = computeWatermarkTileStep(textWidth = 200f, textSizePx = 30f, minImageDim = 1000f)
+        assertEquals(290f, wideX, 0.01f)
+        assertEquals(160f, wideY, 0.01f)
+
+        val (tinyX, tinyY) = computeWatermarkTileStep(textWidth = 5f, textSizePx = 4f, minImageDim = 100f)
+        assertEquals(48f, tinyX, 0.01f)
+        assertEquals(48f, tinyY, 0.01f)
+    }
 }

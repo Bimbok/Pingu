@@ -65,6 +65,7 @@ import com.pingu.image.ui.viewer.components.ThumbnailStrip
 import com.pingu.image.ui.viewer.components.ToolsMenuSheet
 import com.pingu.image.ui.viewer.components.ViewerBottomBar
 import com.pingu.image.ui.viewer.components.ViewerTopBar
+import com.pingu.image.ui.viewer.components.WatermarkOverlay
 import com.pingu.image.ui.viewer.components.ZoomableImageContainer
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -172,12 +173,7 @@ fun ImageViewerScreen(
     val toolsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val albumsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val saveOptionsSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val isEditOverlayActive =
-        uiState.isShapeCropActive ||
-            uiState.isLassoCropActive ||
-            uiState.isMarkupActive ||
-            uiState.isColorAdjustActive ||
-            uiState.isFilterActive
+    val isEditOverlayActive = uiState.isEditOverlayActive
     val isShowingOriginal =
         (isLongPressComparing || isHoldCompareButtonPressed) && uiState.canUndo && uiState.originalBitmap != null
 
@@ -322,15 +318,13 @@ fun ImageViewerScreen(
                     onMarkupClick = { viewModel.setMarkupActive(true) },
                     onAdjustClick = { viewModel.setColorAdjustActive(true) },
                     onFiltersClick = { viewModel.setFilterActive(true) },
+                    onWatermarkClick = { viewModel.setWatermarkActive(true) },
                     onUndoClick = { viewModel.undo() },
                     onRedoClick = { viewModel.redo() },
                     onCompareClick = { viewModel.setCompareModeActive(true) },
                     onRotateLeftClick = { viewModel.rotateLeft() },
                     onRotateRightClick = { viewModel.rotateRight() },
                     onMirrorClick = { viewModel.flipHorizontal() },
-                    onWallpaperClick = {
-                        launchEditedImageAction(Intent.ACTION_ATTACH_DATA, "Set Image As", "Could not set wallpaper")
-                    },
                     onDismissRequest = { viewModel.setToolsSheetVisible(false) }
                 )
             }
@@ -471,6 +465,14 @@ private fun ViewerCanvasContent(
                     viewModel.applyNewBitmap(updated, "${filter.label} Filter Applied")
                 },
                 onCancel = { viewModel.setFilterActive(false) }
+            )
+        }
+        uiState.isWatermarkActive && activeBitmap != null -> {
+            WatermarkOverlay(
+                bitmap = activeBitmap,
+                repository = viewModel.processingRepository,
+                onWatermarkApplied = { viewModel.applyNewBitmap(it, "Watermark Applied") },
+                onCancel = { viewModel.setWatermarkActive(false) }
             )
         }
         else -> {
