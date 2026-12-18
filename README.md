@@ -36,7 +36,9 @@ Lightweight Android image viewer and quick-edit utility built with Kotlin, Jetpa
 
 **Transforms in Tools** — `Rotate Left`, `Rotate Right`, and `Mirror` integrated into the Tools sheet with full Undo/Redo and Hold-to-Compare support.
 
-**Privacy Blur and Markup** — Paint blur, pixelate mosaic, pen, or highlighter strokes with adjustable brush size, color palette, stroke undo, and clear.
+**Watermark** — Add custom text watermarks in tiled diagonal grid or draggable single-stamp mode with color swatches, automatic contrast shadows, and live Size, Opacity, and Angle sliders.
+
+**Mark, Write, and Blur** — Annotate images using freehand Pen, Highlighter Mark, draggable multi-line Text notes (with optional contrasting label background), Arrow callouts, Box frames, Privacy Blur, and Pixelate mosaic with unified Undo and Clear.
 
 **Shape Crop** — Resizable corner and edge handles, rule-of-thirds overlay, aspect-ratio locking, and presets (`Free`, `Rounded` with adjustable Border Radius slider, `1:1`, `Circle`, `4:3`, `3:4`, `16:9`, `9:16`, `3:2`, `2:3`).
 
@@ -56,7 +58,7 @@ Lightweight Android image viewer and quick-edit utility built with Kotlin, Jetpa
 
 **Image Details** — Accessible from the top overflow menu, showing file specs and EXIF attributes (dimensions, megapixels, size, camera settings, timestamp, and GPS coordinates) with one-tap clipboard copy.
 
-**Share, Wallpaper, and Delete** — Quick **Share** and **Delete** buttons in the bottom bar, `FileProvider` export for transformed or edited images, and Scoped Storage deletion (`MediaStore.createDeleteRequest` on Android 11+ and `RecoverableSecurityException` handling on Android 8–10).
+**Share, Wallpaper, and Delete** — Quick **Share** and **Delete** buttons in the bottom bar, **Use as Wallpaper** in the top 3-dot overflow menu, `FileProvider` export for transformed or edited images, and Scoped Storage deletion (`MediaStore.createDeleteRequest` on Android 11+ and `RecoverableSecurityException` handling on Android 8–10).
 
 **Theming** — System, Light, and Dark modes with optional Material You Dynamic Color, a rounded 3-dot overflow menu, and a monochrome adaptive launcher icon (Android 13+).
 
@@ -66,6 +68,7 @@ Lightweight Android image viewer and quick-edit utility built with Kotlin, Jetpa
 
 | Version | Highlights |
 | :--- | :--- |
+| **1.5** | Added **Watermark** tool (custom text, tiled diagonal or draggable single-stamp placement, color palette, automatic contrast shadow, Size, Opacity, and Angle sliders); upgraded Blur / Markup into **Mark & Write** (`Pen`, `Mark`, draggable/editable `Text` notes with optional label background, `Arrow`, `Box`, `Blur`, `Pixel`); extracted reusable color swatch and compact slider components; removed duplicate Wallpaper button from Tools sheet; fixed HUD hiding during watermark editing and short-drag Arrow crash. |
 | **1.4** | Added Document and Photo Filters (`Doc Clean`, `Magic Color`, `Doc B&W`, `Grayscale`, `Sharpen`, `Vivid`, `Contrast`, `Warm`, `Cool`, `Sepia`, `Invert`) with intensity slider; added **Rounded** crop mode with adjustable Border Radius; fixed PNG transparency preservation on Circle, Rounded, and Lasso crops; added contextual floating Save button with tap-to-copy and long-press overwrite sheet; streamlined top/bottom bars and rounded 3-dot menu; added Undo/Redo support for Rotate Left, Rotate Right, and Mirror. |
 | **1.3** | Added Brightness/Contrast/Saturation adjustments (`ColorMatrix`), extended export controls (exact dimensions, JPEG/PNG/WebP, optional EXIF/GPS removal), MediaStore album browsing, Favorites with local persistence, configurable Slideshow controls (2/3/5/10s, shuffle, repeat), gallery sorting (newest, oldest, filename), `FileProvider` export for edited share/wallpaper actions, persisted preferences, and modular component refactoring. |
 | **1.1** | Added lazy paginated MediaStore gallery loading (40 items/page), LRU thumbnail cache, resizable Shape Crop handles with rule-of-thirds guides and aspect-ratio presets, and top bar cleanup. |
@@ -135,5 +138,6 @@ app/src/main/java/com/pingu/image/
             ├── ToolsMenuSheet.kt
             ├── ViewerBottomBar.kt
             ├── ViewerTopBar.kt
+            ├── WatermarkOverlay.kt
             └── ZoomableImageContainer.kt
 ```
