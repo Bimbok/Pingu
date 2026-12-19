@@ -3,6 +3,7 @@ package com.pingu.image.data.repository
 import com.pingu.image.data.model.GallerySortOrder
 import com.pingu.image.data.model.ImageData
 import com.pingu.image.data.model.ImageFilter
+import kotlin.math.hypot
 import kotlin.random.Random
 
 /**
@@ -269,6 +270,57 @@ fun hasTransparentAlpha(pixels: IntArray, width: Int, height: Int): Boolean {
 fun computeRoundedCornerRadius(width: Float, height: Float, radiusFraction: Float): Float {
     if (width <= 0f || height <= 0f) return 0f
     return (minOf(width, height) / 2f) * radiusFraction.coerceIn(0f, 1f)
+}
+
+data class ArrowHeadPoints(
+    val leftX: Float,
+    val leftY: Float,
+    val rightX: Float,
+    val rightY: Float
+)
+
+/**
+ * Computes the two arrowhead wing endpoints for a vector from (startX, startY) to (endX, endY).
+ */
+fun computeArrowHeadPoints(
+    startX: Float,
+    startY: Float,
+    endX: Float,
+    endY: Float,
+    strokePx: Float
+): ArrowHeadPoints? {
+    val dx = endX - startX
+    val dy = endY - startY
+    val length = hypot(dx, dy)
+    if (length < 2f) return null
+
+    val ux = dx / length
+    val uy = dy / length
+    val headLength = minOf(length * 0.45f, maxOf(14f, strokePx * 3.4f))
+    val backX = ux * headLength * 0.866f
+    val backY = uy * headLength * 0.866f
+    val perpX = -uy * headLength * 0.5f
+    val perpY = ux * headLength * 0.5f
+
+    return ArrowHeadPoints(
+        leftX = endX - backX + perpX,
+        leftY = endY - backY + perpY,
+        rightX = endX - backX - perpX,
+        rightY = endY - backY - perpY
+    )
+}
+
+/**
+ * Computes horizontal and vertical spacing in pixels for tiled watermarks.
+ */
+fun computeWatermarkTileStep(
+    textWidth: Float,
+    textSizePx: Float,
+    minImageDim: Float
+): Pair<Float, Float> {
+    val stepX = maxOf(textWidth * 1.45f, textSizePx * 4f, 48f)
+    val stepY = maxOf(textSizePx * 3.2f, minImageDim * 0.16f, 48f)
+    return stepX to stepY
 }
 
 

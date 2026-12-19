@@ -18,6 +18,7 @@ import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -29,6 +30,8 @@ import com.pingu.image.data.model.ExportImageFormat
 import com.pingu.image.data.model.ExportedImage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlin.math.hypot
+import kotlin.math.roundToInt
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -40,7 +43,7 @@ enum class CompressionLevel {
 }
 
 enum class MarkupTool {
-    BLUR, PIXELATE, PEN, HIGHLIGHTER
+    PEN, HIGHLIGHTER, TEXT, ARROW, BOX, BLUR, PIXELATE
 }
 
 data class MarkupStroke(
@@ -48,6 +51,37 @@ data class MarkupStroke(
     val points: List<Offset>, // Normalized 0f..1f relative to bitmap dimensions
     val colorArgb: Int,
     val strokeWidthRatio: Float // Relative to min(bitmap.width, bitmap.height)
+)
+
+data class MarkupTextNote(
+    val id: Long,
+    val text: String,
+    val normalizedX: Float,
+    val normalizedY: Float,
+    val colorArgb: Int,
+    val sizeRatio: Float,
+    val hasBackground: Boolean = false
+)
+
+sealed interface MarkupElement {
+    data class Stroke(val stroke: MarkupStroke) : MarkupElement
+    data class Text(val note: MarkupTextNote) : MarkupElement
+}
+
+enum class WatermarkMode(val label: String) {
+    TILE("Tile"),
+    SINGLE("Single")
+}
+
+data class WatermarkConfig(
+    val text: String = "© Pingu",
+    val mode: WatermarkMode = WatermarkMode.TILE,
+    val anchorX: Float = 0.80f,
+    val anchorY: Float = 0.90f,
+    val colorArgb: Int = android.graphics.Color.WHITE,
+    val opacity: Float = 0.40f,
+    val sizeFraction: Float = 0.055f,
+    val rotationDegrees: Float = -30f
 )
 
 sealed interface OverwriteImageResult {
@@ -501,21 +535,21 @@ class ImageProcessingRepository(private val context: Context) {
         }
 
     /**
-     * Bakes all [strokes] onto a fresh copy of [source].
+     * Bakes all markup [elements] (strokes, shapes, blur/pixelate masks, and text notes) onto a fresh copy of [source].
      */
     suspend fun applyMarkup(
         source: Bitmap,
-        strokes: List<MarkupStroke>,
+        elements: List<MarkupElement>,
         cachedBlurred: Bitmap? = null,
         cachedPixelated: Bitmap? = null
     ): Bitmap = withContext(Dispatchers.Default) {
-        if (strokes.isEmpty()) return@withContext source
+        if (elements.isEmpty()) return@withContext source
 
         val result = source.copy(Bitmap.Config.ARGB_8888, true)
         val canvas = Canvas(result)
 
-        val needsBlur = strokes.any { it.tool == MarkupTool.BLUR }
-        val needsPixel = strokes.any { it.tool == MarkupTool.PIXELATE }
+        val needsBlur = elements.any { it is MarkupElement.Stroke && it.stroke.tool == MarkupTool.BLUR }
+        val needsPixel = elements.any { it is MarkupElement.Stroke && it.stroke.tool == MarkupTool.PIXELATE }
 
         val blurBmp = if (needsBlur) cachedBlurred ?: createBlurredBitmap(source) else null
         val pixelBmp = if (needsPixel) cachedPixelated ?: createPixelatedBitmap(source) else null
@@ -527,11 +561,11 @@ class ImageProcessingRepository(private val context: Context) {
             BitmapShader(it, Shader.TileMode.CLAMP, Shader.TileMode.CLAMP)
         }
 
-        drawMarkupStrokes(
+        drawMarkupElements(
             canvas = canvas,
             width = result.width.toFloat(),
             height = result.height.toFloat(),
-            strokes = strokes,
+            elements = elements,
             blurShader = blurShader,
             pixelShader = pixelShader
         )
@@ -539,6 +573,26 @@ class ImageProcessingRepository(private val context: Context) {
         if (blurBmp != null && blurBmp != cachedBlurred) blurBmp.recycle()
         if (pixelBmp != null && pixelBmp != cachedPixelated) pixelBmp.recycle()
 
+        result
+    }
+
+    /**
+     * Bakes the configured [WatermarkConfig] onto a fresh copy of [source].
+     */
+    suspend fun applyWatermark(
+        source: Bitmap,
+        config: WatermarkConfig
+    ): Bitmap = withContext(Dispatchers.Default) {
+        if (config.text.isBlank()) return@withContext source
+        val result = source.copy(Bitmap.Config.ARGB_8888, true)
+        val canvas = Canvas(result)
+        canvas.clipRect(0f, 0f, result.width.toFloat(), result.height.toFloat())
+        drawWatermark(
+            canvas = canvas,
+            width = result.width.toFloat(),
+            height = result.height.toFloat(),
+            config = config
+        )
         result
     }
 
@@ -643,15 +697,175 @@ class ImageProcessingRepository(private val context: Context) {
             ExifInterface.TAG_GPS_DATESTAMP
         )
 
-        fun drawMarkupStrokes(
+        private fun createReadableTextPaint(
+            textSizePx: Float,
+            colorArgb: Int,
+            alpha: Int,
+            hasShadow: Boolean = true
+        ): Paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            this.textSize = textSizePx
+            this.color = colorArgb
+            this.alpha = alpha.coerceIn(0, 255)
+            this.typeface = Typeface.DEFAULT_BOLD
+            this.textAlign = Paint.Align.CENTER
+            if (hasShadow) {
+                val r = android.graphics.Color.red(colorArgb)
+                val g = android.graphics.Color.green(colorArgb)
+                val b = android.graphics.Color.blue(colorArgb)
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val shadowAlpha = if (luma >= 128f) (alpha * 0.55f).roundToInt() else (alpha * 0.35f).roundToInt()
+                val shadowColor = if (luma >= 128f) {
+                    android.graphics.Color.argb(shadowAlpha, 0, 0, 0)
+                } else {
+                    android.graphics.Color.argb(shadowAlpha, 255, 255, 255)
+                }
+                setShadowLayer(textSizePx * 0.09f, 0f, textSizePx * 0.04f, shadowColor)
+            }
+        }
+
+        fun measureTextNoteBounds(
+            note: MarkupTextNote,
+            width: Float,
+            height: Float
+        ): RectF {
+            val minDim = minOf(width, height).coerceAtLeast(1f)
+            val textSizePx = (note.sizeRatio.coerceIn(0.02f, 0.14f) * minDim).coerceAtLeast(16f)
+            val paint = createReadableTextPaint(textSizePx, note.colorArgb, 255, hasShadow = false)
+            val lines = note.text.lines().ifEmpty { listOf("") }
+            val fm = paint.fontMetrics
+            val lineHeight = fm.descent - fm.ascent
+            val maxLineWidth = lines.maxOfOrNull { paint.measureText(it) } ?: 0f
+            val padX = textSizePx * 0.45f
+            val padY = textSizePx * 0.30f
+            val totalWidth = (maxLineWidth + padX * 2f).coerceAtLeast(textSizePx * 1.4f)
+            val totalHeight = (lineHeight * lines.size + padY * 2f).coerceAtLeast(textSizePx * 1.4f)
+            val cx = note.normalizedX.coerceIn(0f, 1f) * width
+            val cy = note.normalizedY.coerceIn(0f, 1f) * height
+            return RectF(
+                cx - totalWidth / 2f,
+                cy - totalHeight / 2f,
+                cx + totalWidth / 2f,
+                cy + totalHeight / 2f
+            )
+        }
+
+        fun drawWatermark(
             canvas: Canvas,
             width: Float,
             height: Float,
-            strokes: List<MarkupStroke>,
-            blurShader: BitmapShader?,
-            pixelShader: BitmapShader?
+            config: WatermarkConfig
         ) {
-            if (strokes.isEmpty() || width <= 0f || height <= 0f) return
+            val label = config.text.trim()
+            if (label.isEmpty() || width <= 0f || height <= 0f) return
+
+            val minDim = minOf(width, height)
+            val textSizePx = (config.sizeFraction.coerceIn(0.02f, 0.16f) * minDim).coerceAtLeast(14f)
+            val alphaInt = (config.opacity.coerceIn(0.05f, 1f) * 255f).roundToInt().coerceIn(0, 255)
+            val paint = createReadableTextPaint(textSizePx, config.colorArgb, alphaInt, hasShadow = true)
+            val fm = paint.fontMetrics
+            val centerBaselineOffset = -(fm.ascent + fm.descent) / 2f
+
+            if (config.mode == WatermarkMode.SINGLE) {
+                val cx = config.anchorX.coerceIn(0.03f, 0.97f) * width
+                val cy = config.anchorY.coerceIn(0.03f, 0.97f) * height
+                canvas.save()
+                canvas.translate(cx, cy)
+                canvas.rotate(config.rotationDegrees)
+                canvas.drawText(label, 0f, centerBaselineOffset, paint)
+                canvas.restore()
+                return
+            }
+
+            val textWidth = paint.measureText(label)
+            val (stepX, stepY) = computeWatermarkTileStep(textWidth, textSizePx, minDim)
+            val radius = hypot(width, height) * 0.72f
+
+            canvas.save()
+            canvas.translate(width / 2f, height / 2f)
+            canvas.rotate(config.rotationDegrees)
+
+            var rowIndex = 0
+            var y = -radius
+            while (y <= radius) {
+                val stagger = if (rowIndex % 2 == 1) stepX * 0.5f else 0f
+                var x = -radius - stepX + stagger
+                while (x <= radius + stepX) {
+                    canvas.drawText(label, x, y + centerBaselineOffset, paint)
+                    x += stepX
+                }
+                y += stepY
+                rowIndex++
+            }
+            canvas.restore()
+        }
+
+        private fun drawTextNote(
+            canvas: Canvas,
+            note: MarkupTextNote,
+            width: Float,
+            height: Float,
+            selected: Boolean
+        ) {
+            if (note.text.isEmpty()) return
+            val minDim = minOf(width, height)
+            val textSizePx = (note.sizeRatio.coerceIn(0.02f, 0.14f) * minDim).coerceAtLeast(16f)
+            val paint = createReadableTextPaint(
+                textSizePx = textSizePx,
+                colorArgb = note.colorArgb,
+                alpha = 255,
+                hasShadow = !note.hasBackground
+            )
+            val bounds = measureTextNoteBounds(note, width, height)
+
+            if (note.hasBackground) {
+                val r = android.graphics.Color.red(note.colorArgb)
+                val g = android.graphics.Color.green(note.colorArgb)
+                val b = android.graphics.Color.blue(note.colorArgb)
+                val luma = 0.299f * r + 0.587f * g + 0.114f * b
+                val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    color = if (luma >= 128f) {
+                        android.graphics.Color.argb(200, 18, 18, 18)
+                    } else {
+                        android.graphics.Color.argb(215, 245, 245, 245)
+                    }
+                }
+                val corner = textSizePx * 0.35f
+                canvas.drawRoundRect(bounds, corner, corner, bgPaint)
+            }
+
+            if (selected) {
+                val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.STROKE
+                    strokeWidth = maxOf(2f, minDim * 0.004f)
+                    color = android.graphics.Color.YELLOW
+                }
+                val corner = textSizePx * 0.35f
+                canvas.drawRoundRect(bounds, corner, corner, framePaint)
+            }
+
+            val lines = note.text.lines()
+            val fm = paint.fontMetrics
+            val lineHeight = fm.descent - fm.ascent
+            val cx = bounds.centerX()
+            val totalTextHeight = lineHeight * lines.size
+            var baselineY = bounds.centerY() - totalTextHeight / 2f - fm.ascent
+            for (line in lines) {
+                canvas.drawText(line, cx, baselineY, paint)
+                baselineY += lineHeight
+            }
+        }
+
+        fun drawMarkupElements(
+            canvas: Canvas,
+            width: Float,
+            height: Float,
+            elements: List<MarkupElement>,
+            blurShader: BitmapShader?,
+            pixelShader: BitmapShader?,
+            selectedTextId: Long? = null
+        ) {
+            if (elements.isEmpty() || width <= 0f || height <= 0f) return
             val minDim = minOf(width, height)
 
             val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -664,7 +878,19 @@ class ImageProcessingRepository(private val context: Context) {
             }
             val path = Path()
 
-            for (stroke in strokes) {
+            for (element in elements) {
+                if (element is MarkupElement.Text) {
+                    drawTextNote(
+                        canvas = canvas,
+                        note = element.note,
+                        width = width,
+                        height = height,
+                        selected = element.note.id == selectedTextId
+                    )
+                    continue
+                }
+
+                val stroke = (element as MarkupElement.Stroke).stroke
                 val pts = stroke.points
                 if (pts.isEmpty()) continue
 
@@ -672,43 +898,71 @@ class ImageProcessingRepository(private val context: Context) {
                 val activeShader = when (stroke.tool) {
                     MarkupTool.BLUR -> blurShader
                     MarkupTool.PIXELATE -> pixelShader
-                    MarkupTool.PEN, MarkupTool.HIGHLIGHTER -> null
+                    else -> null
                 }
-
                 val alpha = if (stroke.tool == MarkupTool.HIGHLIGHTER) 110 else 255
 
-                if (pts.size == 1) {
-                    dotPaint.shader = activeShader
-                    dotPaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
-                    dotPaint.alpha = alpha
-                    canvas.drawCircle(
-                        pts[0].x * width,
-                        pts[0].y * height,
-                        strokePx / 2f,
-                        dotPaint
-                    )
-                } else {
-                    strokePaint.shader = activeShader
-                    strokePaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
-                    strokePaint.alpha = alpha
-                    strokePaint.strokeWidth = strokePx
+                strokePaint.shader = activeShader
+                strokePaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
+                strokePaint.alpha = alpha
+                strokePaint.strokeWidth = strokePx
 
-                    path.reset()
-                    var prevX = pts[0].x * width
-                    var prevY = pts[0].y * height
-                    path.moveTo(prevX, prevY)
-
-                    for (i in 1 until pts.size) {
-                        val currX = pts[i].x * width
-                        val currY = pts[i].y * height
-                        val midX = (prevX + currX) / 2f
-                        val midY = (prevY + currY) / 2f
-                        path.quadTo(prevX, prevY, midX, midY)
-                        prevX = currX
-                        prevY = currY
+                when (stroke.tool) {
+                    MarkupTool.BOX -> {
+                        if (pts.size >= 2) {
+                            val start = pts.first()
+                            val end = pts.last()
+                            val left = minOf(start.x, end.x) * width
+                            val top = minOf(start.y, end.y) * height
+                            val right = maxOf(start.x, end.x) * width
+                            val bottom = maxOf(start.y, end.y) * height
+                            canvas.drawRect(left, top, right, bottom, strokePaint)
+                        }
                     }
-                    path.lineTo(prevX, prevY)
-                    canvas.drawPath(path, strokePaint)
+                    MarkupTool.ARROW -> {
+                        if (pts.size >= 2) {
+                            val startX = pts.first().x * width
+                            val startY = pts.first().y * height
+                            val endX = pts.last().x * width
+                            val endY = pts.last().y * height
+                            canvas.drawLine(startX, startY, endX, endY, strokePaint)
+                            computeArrowHeadPoints(startX, startY, endX, endY, strokePx)?.let { head ->
+                                canvas.drawLine(endX, endY, head.leftX, head.leftY, strokePaint)
+                                canvas.drawLine(endX, endY, head.rightX, head.rightY, strokePaint)
+                            }
+                        }
+                    }
+                    MarkupTool.TEXT -> Unit
+                    MarkupTool.PEN, MarkupTool.HIGHLIGHTER, MarkupTool.BLUR, MarkupTool.PIXELATE -> {
+                        if (pts.size == 1) {
+                            dotPaint.shader = activeShader
+                            dotPaint.color = if (activeShader == null) stroke.colorArgb else android.graphics.Color.WHITE
+                            dotPaint.alpha = alpha
+                            canvas.drawCircle(
+                                pts[0].x * width,
+                                pts[0].y * height,
+                                strokePx / 2f,
+                                dotPaint
+                            )
+                        } else {
+                            path.reset()
+                            var prevX = pts[0].x * width
+                            var prevY = pts[0].y * height
+                            path.moveTo(prevX, prevY)
+
+                            for (i in 1 until pts.size) {
+                                val currX = pts[i].x * width
+                                val currY = pts[i].y * height
+                                val midX = (prevX + currX) / 2f
+                                val midY = (prevY + currY) / 2f
+                                path.quadTo(prevX, prevY, midX, midY)
+                                prevX = currX
+                                prevY = currY
+                            }
+                            path.lineTo(prevX, prevY)
+                            canvas.drawPath(path, strokePaint)
+                        }
+                    }
                 }
             }
         }

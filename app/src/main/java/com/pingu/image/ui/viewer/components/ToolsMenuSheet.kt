@@ -13,19 +13,19 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.BrandingWatermark
 import androidx.compose.material.icons.automirrored.filled.Redo
 import androidx.compose.material.icons.automirrored.filled.RotateLeft
 import androidx.compose.material.icons.automirrored.filled.RotateRight
 import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.BlurOn
 import androidx.compose.material.icons.filled.Compare
 import androidx.compose.material.icons.filled.Compress
 import androidx.compose.material.icons.filled.Crop
 import androidx.compose.material.icons.filled.Draw
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -59,19 +59,20 @@ fun ToolsMenuSheet(
     onMarkupClick: () -> Unit,
     onAdjustClick: () -> Unit,
     onFiltersClick: () -> Unit,
+    onWatermarkClick: () -> Unit,
     onUndoClick: () -> Unit,
     onRedoClick: () -> Unit,
     onCompareClick: () -> Unit,
     onRotateLeftClick: () -> Unit,
     onRotateRightClick: () -> Unit,
     onMirrorClick: () -> Unit,
-    onWallpaperClick: () -> Unit,
     onDismissRequest: () -> Unit
 ) {
     val tools = listOf(
-        ToolItem("markup", "Blur / Markup", Icons.Default.BlurOn, true, onMarkupClick),
+        ToolItem("markup", "Mark & Write", Icons.Default.Edit, true, onMarkupClick),
         ToolItem("filters", "Filters", Icons.Default.AutoFixHigh, true, onFiltersClick),
         ToolItem("adjust", "Adjust", Icons.Default.Tune, true, onAdjustClick),
+        ToolItem("watermark", "Watermark", Icons.AutoMirrored.Filled.BrandingWatermark, true, onWatermarkClick),
         ToolItem("shape_crop", "Shape Crop", Icons.Default.Crop, true, onShapeCropClick),
         ToolItem("lasso_crop", "Lasso Crop", Icons.Default.Draw, true, onLassoCropClick),
         ToolItem("compress", "Compress", Icons.Default.Compress, true, onCompressClick),
@@ -80,8 +81,7 @@ fun ToolsMenuSheet(
         ToolItem("compare", "Compare", Icons.Default.Compare, canUndo, onCompareClick),
         ToolItem("rotate_left", "Rotate Left", Icons.AutoMirrored.Filled.RotateLeft, true, onRotateLeftClick),
         ToolItem("rotate_right", "Rotate Right", Icons.AutoMirrored.Filled.RotateRight, true, onRotateRightClick),
-        ToolItem("mirror", "Mirror", Icons.Default.Flip, true, onMirrorClick),
-        ToolItem("wallpaper", "Wallpaper", Icons.Default.Wallpaper, true, onWallpaperClick)
+        ToolItem("mirror", "Mirror", Icons.Default.Flip, true, onMirrorClick)
     )
 
     ViewerModalSheet(
